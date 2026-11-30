@@ -164,7 +164,7 @@ curve25519-dalek = { version = "5.0.0", features = ["group"], optional = true }
 ed25519-dalek = { version = "3.0", features = ["pkcs8", "rand_core", "alloc"], optional = true }
 elliptic-curve = { version = "0.14", optional = true }
 fn-dsa = { version = "0.4", optional = true }
-frodo-kem-rs = { version = "0.9", default-features = false, features = ["frodo640aes", "frodo976aes", "frodo1344aes", "frodo640shake", "frodo976shake", "frodo1344shake"], optional = true }
+frodo-kem-rs = { version = "0.10", default-features = false, features = ["frodo640aes", "frodo976aes", "frodo1344aes", "frodo640shake", "frodo976shake", "frodo1344shake"], optional = true }
 getrandom = { version = "0.4", features = ["sys_rng"], optional = true }
 hex = "0.4"
 hkdf = { version = "0.13", optional = true }
