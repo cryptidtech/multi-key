@@ -13,6 +13,7 @@
 //! secret key in one step.
 
 use crate::views::dispatch::{dispatch_attr_view, dispatch_data_view, public_form};
+use crate::views::signature_codec::check_signature_codec;
 use crate::{
     AttrId, AttrView, Builder, ConvView, DataView, Error, FingerprintView, Multikey, SignView,
     VerifyView,
@@ -150,11 +151,13 @@ fn public_codec(codec: Codec) -> Result<Codec, Error> {
     }
 }
 
+/// The Multisig codec `sign` produces, and `verify` accepts, for an XMSS key
+/// codec.
 fn msig_codec(codec: Codec) -> Result<Codec, Error> {
     match codec {
-        Codec::XmssSha210256Priv => Ok(Codec::XmssSha210256Msig),
-        Codec::XmssSha216256Priv => Ok(Codec::XmssSha216256Msig),
-        Codec::XmssSha220256Priv => Ok(Codec::XmssSha220256Msig),
+        Codec::XmssSha210256Priv | Codec::XmssSha210256Pub => Ok(Codec::XmssSha210256Msig),
+        Codec::XmssSha216256Priv | Codec::XmssSha216256Pub => Ok(Codec::XmssSha216256Msig),
+        Codec::XmssSha220256Priv | Codec::XmssSha220256Pub => Ok(Codec::XmssSha220256Msig),
         _ => Err(SignError::NotSigningKey.into()),
     }
 }
@@ -380,6 +383,7 @@ impl<'a> VerifyView for View<'a> {
         };
 
         let pubmk = public_form(self.mk)?;
+        check_signature_codec(sig, msig_codec(pubmk.codec)?)?;
 
         let key_bytes = {
             let kd = dispatch_data_view(&pubmk)?;
@@ -481,5 +485,17 @@ mod tests {
             .secret_bytes()
             .unwrap();
         assert_eq!(xmss_wrapper::current_index(&advanced_bytes).unwrap(), 1);
+    }
+
+    #[cfg(feature = "slow-tests")]
+    /// a signature whose codec was rewritten to one this view's sign path
+    /// does not produce is rejected
+    #[test]
+    fn test_rejects_wrong_signature_codec() {
+        crate::views::signature_codec::test_util::assert_rejects_signature_codec(
+            Codec::XmssSha210256Priv,
+            None,
+            Codec::XmssSha216256Msig,
+        );
     }
 }

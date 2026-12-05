@@ -5,6 +5,7 @@ use crate::views::dispatch::{
     dispatch_threshold_attr_view, public_form,
 };
 use crate::views::prefix;
+use crate::views::signature_codec::check_signature_codec;
 use crate::{
     AttrId, AttrView, Builder, CipherAttrView, ConvView, DataView, Error, FingerprintView,
     KdfAttrView, Multikey, OpenView, SealView, SignView, ThresholdAttrView, ThresholdView,
@@ -181,6 +182,21 @@ impl<'a> TryDecodeFrom<'a> for ThresholdData {
         };
 
         Ok((Self(shares), ptr))
+    }
+}
+
+/// The Multisig codec `sign` produces, and `verify` accepts, for a BLS12-381
+/// key codec. A share key signs to a signature share. A full key signs to a
+/// full signature, and combining signature shares on the Multisig keeps the
+/// full signature codec, so the group public key verifies a combined
+/// signature under that codec too.
+fn sig_codec(codec: Codec) -> Result<Codec, Error> {
+    match codec {
+        Codec::Bls12381G1Priv | Codec::Bls12381G1Pub => Ok(Codec::Bls12381G1Msig),
+        Codec::Bls12381G1PrivShare | Codec::Bls12381G1PubShare => Ok(Codec::Bls12381G1ShareMsig),
+        Codec::Bls12381G2Priv | Codec::Bls12381G2Pub => Ok(Codec::Bls12381G2Msig),
+        Codec::Bls12381G2PrivShare | Codec::Bls12381G2PubShare => Ok(Codec::Bls12381G2ShareMsig),
+        _ => Err(ConversionsError::UnsupportedCodec(codec).into()),
     }
 }
 
@@ -715,7 +731,7 @@ impl<'a> SignView for View<'a> {
                     .map_err(|e| SignError::SigningFailed(e.to_string()))?;
 
                 let mut ms = ms::Builder::new_from_bls_signature_with_codec(
-                    Codec::Bls12381G1Msig,
+                    sig_codec(self.mk.codec)?,
                     &signature,
                 )?;
                 if combined {
@@ -739,7 +755,7 @@ impl<'a> SignView for View<'a> {
                     .map_err(|e| SignError::SigningFailed(e.to_string()))?;
 
                 let mut ms = ms::Builder::new_from_bls_signature_share_with_codec(
-                    Codec::Bls12381G1ShareMsig,
+                    sig_codec(self.mk.codec)?,
                     threshold,
                     limit,
                     &signature,
@@ -770,7 +786,7 @@ impl<'a> SignView for View<'a> {
                     .map_err(|e| SignError::SigningFailed(e.to_string()))?;
 
                 let mut ms = ms::Builder::new_from_bls_signature_with_codec(
-                    Codec::Bls12381G2Msig,
+                    sig_codec(self.mk.codec)?,
                     &signature,
                 )?;
                 if combined {
@@ -793,7 +809,7 @@ impl<'a> SignView for View<'a> {
                     .sign(sig_scheme, msg)
                     .map_err(|e| SignError::SigningFailed(e.to_string()))?;
                 let mut ms = ms::Builder::new_from_bls_signature_share_with_codec(
-                    Codec::Bls12381G2ShareMsig,
+                    sig_codec(self.mk.codec)?,
                     threshold,
                     limit,
                     &signature,
@@ -1194,6 +1210,7 @@ impl<'a> VerifyView for View<'a> {
     /// downgrade heuristic described in the security audit (M1).
     fn verify(&self, multisig: &Multisig, msg: Option<&[u8]>) -> Result<(), Error> {
         let pubmk = public_form(self.mk)?;
+        check_signature_codec(multisig, sig_codec(pubmk.codec)?)?;
 
         // get the secret key bytes
         let key_bytes = {
@@ -1645,5 +1662,22 @@ mod tests {
             let open = ViewBuilder::new(&sk).open().build().unwrap();
             assert!(open.open(sealed, None, b"").is_err(), "{priv_codec}");
         }
+    }
+
+    /// a signature whose codec was rewritten to one this view's sign path
+    /// does not produce for the key is rejected
+    #[test]
+    fn test_rejects_wrong_signature_codec() {
+        let scheme = Some(SchemeTypeId::Basic.code());
+        crate::views::signature_codec::test_util::assert_rejects_signature_codec(
+            Codec::Bls12381G1Priv,
+            scheme,
+            Codec::Bls12381G2Msig,
+        );
+        crate::views::signature_codec::test_util::assert_rejects_signature_codec(
+            Codec::Bls12381G2Priv,
+            scheme,
+            Codec::Bls12381G1Msig,
+        );
     }
 }

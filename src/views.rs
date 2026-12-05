@@ -93,6 +93,22 @@ pub(crate) mod nist_p;
 pub(crate) mod rsa;
 #[cfg(feature = "secp256k1")]
 pub(crate) mod secp256k1;
+#[cfg(any(
+    feature = "bls12-381",
+    feature = "curve25519",
+    feature = "fn-dsa",
+    feature = "lamport",
+    feature = "mayo",
+    feature = "ml-dsa",
+    feature = "p256",
+    feature = "p384",
+    feature = "p521",
+    feature = "rsa",
+    feature = "secp256k1",
+    feature = "slh-dsa",
+    feature = "xmss"
+))]
+pub(crate) mod signature_codec;
 #[cfg(feature = "slh-dsa")]
 pub(crate) mod slh_dsa;
 #[cfg(feature = "sntrup")]

@@ -406,6 +406,12 @@ pub enum VerifyError {
     /// Bad signature
     #[error("Bad signature: {0}")]
     BadSignature(String),
+    /// The Multisig codec is not the one the verifying key's sign path
+    /// produces. A signature's codec can be rewritten in transit, so the
+    /// verifier binds it to the key instead of trusting it. Carries the
+    /// codec found.
+    #[error("Unexpected signature codec: {0}")]
+    UnexpectedSignatureCodec(multi_codec::Codec),
 }
 
 impl Error {

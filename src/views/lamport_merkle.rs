@@ -16,6 +16,7 @@
 //! `MtSignature`/`MtSignatureShare` embed depth at byte 0 (`[depth, index, …]`).
 
 use crate::views::dispatch::{dispatch_attr_view, dispatch_data_view, public_form};
+use crate::views::signature_codec::check_signature_codec;
 use crate::{
     AttrId, AttrView, Builder, ConvView, DataView, Error, FingerprintView, MerkleStateView,
     Multikey, SignView, ThresholdView, VerifyView,
@@ -297,19 +298,44 @@ fn public_codec(codec: Codec) -> Result<Codec, Error> {
     }
 }
 
+/// The Multisig codec `sign` produces for a full key, and `verify` accepts,
+/// for a merkle-Lamport key codec. Combining signature shares on the
+/// Multisig yields this codec too.
 fn sig_codec(codec: Codec) -> Result<Codec, Error> {
     match codec {
-        Codec::LamportMerkleSha3256Priv => Ok(Codec::LamportMerkleSha3256Sig),
-        Codec::LamportMerkleSha3384Priv => Ok(Codec::LamportMerkleSha3384Sig),
-        Codec::LamportMerkleSha3512Priv => Ok(Codec::LamportMerkleSha3512Sig),
-        Codec::LamportMerkleSha2256Priv => Ok(Codec::LamportMerkleSha2256Sig),
-        Codec::LamportMerkleSha2384Priv => Ok(Codec::LamportMerkleSha2384Sig),
-        Codec::LamportMerkleSha2512Priv => Ok(Codec::LamportMerkleSha2512Sig),
-        Codec::LamportMerkleBlake2B512Priv => Ok(Codec::LamportMerkleBlake2B512Sig),
-        Codec::LamportMerkleBlake2S256Priv => Ok(Codec::LamportMerkleBlake2S256Sig),
-        Codec::LamportMerkleBlake3256Priv => Ok(Codec::LamportMerkleBlake3256Sig),
-        Codec::LamportMerkleShake128Priv => Ok(Codec::LamportMerkleShake128Sig),
-        Codec::LamportMerkleShake256Priv => Ok(Codec::LamportMerkleShake256Sig),
+        Codec::LamportMerkleSha3256Priv | Codec::LamportMerkleSha3256Pub => {
+            Ok(Codec::LamportMerkleSha3256Sig)
+        }
+        Codec::LamportMerkleSha3384Priv | Codec::LamportMerkleSha3384Pub => {
+            Ok(Codec::LamportMerkleSha3384Sig)
+        }
+        Codec::LamportMerkleSha3512Priv | Codec::LamportMerkleSha3512Pub => {
+            Ok(Codec::LamportMerkleSha3512Sig)
+        }
+        Codec::LamportMerkleSha2256Priv | Codec::LamportMerkleSha2256Pub => {
+            Ok(Codec::LamportMerkleSha2256Sig)
+        }
+        Codec::LamportMerkleSha2384Priv | Codec::LamportMerkleSha2384Pub => {
+            Ok(Codec::LamportMerkleSha2384Sig)
+        }
+        Codec::LamportMerkleSha2512Priv | Codec::LamportMerkleSha2512Pub => {
+            Ok(Codec::LamportMerkleSha2512Sig)
+        }
+        Codec::LamportMerkleBlake2B512Priv | Codec::LamportMerkleBlake2B512Pub => {
+            Ok(Codec::LamportMerkleBlake2B512Sig)
+        }
+        Codec::LamportMerkleBlake2S256Priv | Codec::LamportMerkleBlake2S256Pub => {
+            Ok(Codec::LamportMerkleBlake2S256Sig)
+        }
+        Codec::LamportMerkleBlake3256Priv | Codec::LamportMerkleBlake3256Pub => {
+            Ok(Codec::LamportMerkleBlake3256Sig)
+        }
+        Codec::LamportMerkleShake128Priv | Codec::LamportMerkleShake128Pub => {
+            Ok(Codec::LamportMerkleShake128Sig)
+        }
+        Codec::LamportMerkleShake256Priv | Codec::LamportMerkleShake256Pub => {
+            Ok(Codec::LamportMerkleShake256Sig)
+        }
         _ => Err(SignError::NotSigningKey.into()),
     }
 }
@@ -721,6 +747,7 @@ impl<'a> VerifyView for View<'a> {
         };
 
         let pubmk = public_form(self.mk)?;
+        check_signature_codec(multisig, sig_codec(pubmk.codec)?)?;
         let key_bytes = {
             let kd = dispatch_data_view(&pubmk)?;
             kd.key_bytes()?
@@ -1372,5 +1399,29 @@ mod tests {
         // leaf index travels inside the Mt wire format, not as SigIndex
         assert!(ms.sig_index().is_none());
         let _ = MsAttrId::SigData;
+    }
+
+    /// a signature whose codec was rewritten to one this view's sign path
+    /// does not produce is rejected
+    #[test]
+    fn test_rejects_wrong_signature_codec() {
+        let sk = build_priv(Codec::LamportMerkleSha3256Priv, 1);
+        let pk = ViewBuilder::new(&sk)
+            .conv()
+            .build()
+            .unwrap()
+            .to_public_key()
+            .unwrap();
+        let (sig, _) = ViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(crate::views::signature_codec::test_util::MSG, false, None)
+            .unwrap();
+        crate::views::signature_codec::test_util::assert_rejects_forged_codec(
+            &pk,
+            &sig,
+            Codec::LamportMerkleSha2256Sig,
+        );
     }
 }

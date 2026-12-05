@@ -5,6 +5,7 @@ use crate::views::dispatch::{
     dispatch_attr_view, dispatch_data_view, dispatch_fingerprint_view, public_form,
 };
 use crate::views::prefix;
+use crate::views::signature_codec::check_signature_codec;
 use crate::{
     AttrId, AttrView, Builder, CipherAttrView, ConvView, DataView, Error, FingerprintView,
     KdfAttrView, Multikey, OpenView, SealView, SignView, VerifyView,
@@ -43,6 +44,8 @@ fn pub_codec(codec: Codec) -> Codec {
     }
 }
 
+/// The Multisig codec `sign` produces, and `verify` accepts, for a NIST-P key
+/// codec.
 fn msig_codec(codec: Codec) -> Codec {
     match codec {
         Codec::P256Pub | Codec::P256Priv => Codec::Es256Msig,
@@ -409,6 +412,7 @@ impl<'a> SignView for View<'a> {
 
 impl<'a> VerifyView for View<'a> {
     fn verify(&self, multisig: &Multisig, msg: Option<&[u8]>) -> Result<(), Error> {
+        check_signature_codec(multisig, msig_codec(self.mk.codec))?;
         let pubmk = public_form(self.mk)?;
 
         let key_bytes = {
@@ -829,6 +833,24 @@ mod tests {
             assert!(
                 open.open(&sealed, ephemeral.as_ref(), b"").is_err(),
                 "{codec}"
+            );
+        }
+    }
+
+    /// a signature whose codec was rewritten to one this view's sign path
+    /// does not produce is rejected
+    #[test]
+    fn test_rejects_wrong_signature_codec() {
+        let mut cases = Vec::new();
+        #[cfg(feature = "p256")]
+        cases.push((Codec::P256Priv, Codec::Es384Msig));
+        #[cfg(feature = "p384")]
+        cases.push((Codec::P384Priv, Codec::Es521Msig));
+        #[cfg(feature = "p521")]
+        cases.push((Codec::P521Priv, Codec::Es256Msig));
+        for (priv_codec, wrong) in cases {
+            crate::views::signature_codec::test_util::assert_rejects_signature_codec(
+                priv_codec, None, wrong,
             );
         }
     }

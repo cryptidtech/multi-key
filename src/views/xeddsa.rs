@@ -22,6 +22,7 @@
 //!    checked with strict verification.
 
 use crate::views::dispatch::{dispatch_attr_view, dispatch_data_view, public_form};
+use crate::views::signature_codec::check_signature_codec;
 use crate::{
     AttrId, AttrView, Builder, ConvView, DataView, Error, FingerprintView, Multikey, SignView,
     VerifyView,
@@ -88,6 +89,9 @@ const SMALL_ORDER_PUBKEYS: [[u8; 32]; 8] = [
         0xff, 0x7f,
     ],
 ];
+
+/// The Multisig codec this view's `sign` produces and its `verify` accepts.
+const SIG_CODEC: Codec = Codec::XeddsaMsig;
 
 pub(crate) struct View<'a> {
     mk: &'a Multikey,
@@ -325,8 +329,7 @@ impl<'a> SignView for View<'a> {
         signature_bytes[..32].copy_from_slice(big_r.as_bytes());
         signature_bytes[32..].copy_from_slice(s.as_bytes());
 
-        let mut builder =
-            ms::Builder::new(Codec::XeddsaMsig).with_signature_bytes(&signature_bytes);
+        let mut builder = ms::Builder::new(SIG_CODEC).with_signature_bytes(&signature_bytes);
         if combined {
             builder = builder.with_message_bytes(&msg);
         }
@@ -341,6 +344,7 @@ impl<'a> VerifyView for View<'a> {
     /// non-canonical u encoding, a small-order key, and a mixed-order key.
     /// Signature verification is strict: a non-canonical R or S is rejected.
     fn verify(&self, multisig: &Multisig, msg: Option<&[u8]>) -> Result<(), Error> {
+        check_signature_codec(multisig, SIG_CODEC)?;
         let pubmk = public_form(self.mk)?;
 
         if pubmk.codec != Codec::X25519Pub {
@@ -707,5 +711,16 @@ mod tests {
                 "small-order key {small:?} must not verify"
             );
         }
+    }
+
+    /// a signature whose codec was rewritten to one this view's sign path
+    /// does not produce is rejected
+    #[test]
+    fn test_rejects_wrong_signature_codec() {
+        crate::views::signature_codec::test_util::assert_rejects_signature_codec(
+            Codec::X25519Priv,
+            None,
+            Codec::EddsaMsig,
+        );
     }
 }

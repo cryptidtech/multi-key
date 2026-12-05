@@ -4,6 +4,7 @@
 use crate::views::dispatch::{
     dispatch_attr_view, dispatch_data_view, dispatch_fingerprint_view, public_form,
 };
+use crate::views::signature_codec::check_signature_codec;
 use crate::{
     AttrId, AttrView, Builder, CipherAttrView, ConvView, DataView, Error, FingerprintView,
     KdfAttrView, Multikey, OpenView, SealView, SignView, VerifyView,
@@ -112,6 +113,9 @@ fn is_pub(codec: Codec) -> bool {
 }
 
 const ALGORITHM_NAME: &str = "rsa-sha256@multikey";
+
+/// The Multisig codec this view's `sign` produces and its `verify` accepts.
+const SIG_CODEC: Codec = Codec::Rs256Msig;
 
 pub(crate) struct View<'a> {
     mk: &'a Multikey,
@@ -375,7 +379,7 @@ impl<'a> SignView for View<'a> {
         use ::sad_rsa::signature::SignatureEncoding;
         let sig_bytes = signature.to_bytes();
 
-        let mut ms = ms::Builder::new(Codec::Rs256Msig).with_signature_bytes(&sig_bytes);
+        let mut ms = ms::Builder::new(SIG_CODEC).with_signature_bytes(&sig_bytes);
         if combined {
             ms = ms.with_message_bytes(&msg);
         }
@@ -385,6 +389,7 @@ impl<'a> SignView for View<'a> {
 
 impl<'a> VerifyView for View<'a> {
     fn verify(&self, multisig: &Multisig, msg: Option<&[u8]>) -> Result<(), Error> {
+        check_signature_codec(multisig, SIG_CODEC)?;
         let pubmk = public_form(self.mk)?;
 
         let key_bytes = {
@@ -534,5 +539,21 @@ impl<'a> OpenView for View<'a> {
         Ok(aead::aead_open(
             aead_codec, &aead_key, &nonce, &ct_tag, aad,
         )?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// a signature whose codec was rewritten to one this view's sign path
+    /// does not produce is rejected
+    #[test]
+    fn test_rejects_wrong_signature_codec() {
+        crate::views::signature_codec::test_util::assert_rejects_signature_codec(
+            Codec::Rsa2048Priv,
+            None,
+            Codec::Es256Msig,
+        );
     }
 }

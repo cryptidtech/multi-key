@@ -3,6 +3,7 @@ use crate::views::dispatch::{
     dispatch_attr_view, dispatch_data_view, dispatch_fingerprint_view, public_form,
 };
 use crate::views::prefix;
+use crate::views::signature_codec::check_signature_codec;
 use crate::{
     AttrId, AttrView, Builder, CipherAttrView, ConvView, DataView, Error, FingerprintView,
     KdfAttrView, Multikey, OpenView, SealView, SignView, VerifyView,
@@ -32,6 +33,9 @@ pub const SECRET_KEY_LENGTH: usize = 32;
 pub const PUBLIC_KEY_LENGTH: usize = 33;
 /// the RFC 4251 algorithm name for SSH compatibility
 pub const ALGORITHM_NAME: &str = "secp256k1@multikey";
+
+/// The Multisig codec this view's `sign` produces and its `verify` accepts.
+const SIG_CODEC: Codec = Codec::Es256KMsig;
 
 pub(crate) struct View<'a> {
     mk: &'a Multikey,
@@ -316,8 +320,7 @@ impl<'a> SignView for View<'a> {
             .try_sign(msg)
             .map_err(|e| SignError::SigningFailed(e.to_string()))?;
 
-        let mut ms =
-            ms::Builder::new(Codec::Es256KMsig).with_signature_bytes(&signature.to_bytes());
+        let mut ms = ms::Builder::new(SIG_CODEC).with_signature_bytes(&signature.to_bytes());
         if combined {
             ms = ms.with_message_bytes(&msg);
         }
@@ -328,6 +331,7 @@ impl<'a> SignView for View<'a> {
 impl<'a> VerifyView for View<'a> {
     /// try to verify a Multisig using the Multikey
     fn verify(&self, multisig: &Multisig, msg: Option<&[u8]>) -> Result<(), Error> {
+        check_signature_codec(multisig, SIG_CODEC)?;
         let pubmk = public_form(self.mk)?;
 
         // get the secret key bytes
@@ -617,5 +621,16 @@ mod tests {
         assert!(sign.sign(b"msg", false, None).is_err());
         let open = ViewBuilder::new(&sk).open().build().unwrap();
         assert!(open.open(&sealed, ephemeral.as_ref(), b"").is_err());
+    }
+
+    /// a signature whose codec was rewritten to one this view's sign path
+    /// does not produce is rejected
+    #[test]
+    fn test_rejects_wrong_signature_codec() {
+        crate::views::signature_codec::test_util::assert_rejects_signature_codec(
+            Codec::Secp256K1Priv,
+            None,
+            Codec::Es256Msig,
+        );
     }
 }

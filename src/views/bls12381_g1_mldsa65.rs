@@ -7,6 +7,7 @@
 
 use super::bls12381_hybrid as bls;
 use crate::views::dispatch::{dispatch_attr_view, dispatch_data_view, public_form};
+use crate::views::signature_codec::check_signature_codec;
 use crate::{
     AttrId, AttrView, Builder, ConvView, DataView, Error, FingerprintView, Multikey, SignView,
     VerifyView,
@@ -30,6 +31,9 @@ const PUB_KEY_LEN: usize = bls::BLS_G1_PUB_LEN + MLDSA65_PUB_LEN; // 2048
 
 const MLDSA65_SIG_LEN: usize = 3309;
 const HYBRID_SIG_LEN: usize = bls::BLS_G1_SIG_LEN + MLDSA65_SIG_LEN; // 3357
+
+/// The Multisig codec this view's `sign` produces and its `verify` accepts.
+const SIG_CODEC: Codec = Codec::Bls12381G1Mldsa65Msig;
 
 pub(crate) struct View<'a> {
     mk: &'a Multikey,
@@ -176,8 +180,7 @@ impl<'a> SignView for View<'a> {
         sig_bytes.extend_from_slice(&s1);
         sig_bytes.extend_from_slice(s2.encode().as_slice());
 
-        let mut ms =
-            ms::Builder::new(Codec::Bls12381G1Mldsa65Msig).with_signature_bytes(&sig_bytes);
+        let mut ms = ms::Builder::new(SIG_CODEC).with_signature_bytes(&sig_bytes);
         if combined {
             ms = ms.with_message_bytes(&msg);
         }
@@ -187,6 +190,7 @@ impl<'a> SignView for View<'a> {
 
 impl<'a> VerifyView for View<'a> {
     fn verify(&self, multisig: &Multisig, msg: Option<&[u8]>) -> Result<(), Error> {
+        check_signature_codec(multisig, SIG_CODEC)?;
         let msg_bytes = if let Some(m) = msg {
             m
         } else if !multisig.message.is_empty() {
@@ -315,6 +319,17 @@ mod tests {
                 .unwrap()
                 .len(),
             PUB_KEY_LEN
+        );
+    }
+
+    /// a signature whose codec was rewritten to one this view's sign path
+    /// does not produce is rejected
+    #[test]
+    fn test_rejects_wrong_signature_codec() {
+        crate::views::signature_codec::test_util::assert_rejects_signature_codec(
+            Codec::Bls12381G1Mldsa65Priv,
+            None,
+            Codec::Ed25519Mldsa65Msig,
         );
     }
 }
