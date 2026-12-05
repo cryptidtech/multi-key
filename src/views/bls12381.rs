@@ -197,12 +197,7 @@ impl<'a> TryFrom<&'a Multikey> for View<'a> {
 
 impl<'a> AttrView for View<'a> {
     fn is_encrypted(&self) -> bool {
-        if let Some(v) = self.mk.attributes.get(&AttrId::KeyIsEncrypted)
-            && let Ok(b) = Varuint::<bool>::try_from(v.as_slice())
-        {
-            return b.to_inner();
-        }
-        false
+        super::is_encrypted(self.mk)
     }
 
     fn is_secret_key(&self) -> bool {
@@ -283,9 +278,7 @@ impl<'a> DataView for View<'a> {
         if !self.is_secret_key() {
             return Err(AttributesError::NotSecretKey(self.mk.codec).into());
         }
-        if self.is_encrypted() {
-            return Err(AttributesError::EncryptedKey.into());
-        }
+        super::ensure_unencrypted(self.mk)?;
         self.key_bytes()
     }
 }
@@ -929,6 +922,8 @@ impl<'a> ThresholdView for View<'a> {
             let identifier = bytes_to_identifier(av.identifier()?)?;
             let threshold = av.threshold()?;
             let limit = av.limit()?;
+            // an encrypted share's key data is ciphertext, not a share
+            super::ensure_unencrypted(share)?;
             // get the key data
             let dv = dispatch_data_view(share)?;
             let key_bytes = dv.key_bytes()?;
@@ -1069,6 +1064,8 @@ impl<'a> ThresholdView for View<'a> {
         let (key_share, identifier) = {
             let av = dispatch_threshold_attr_view(share)?;
             let identifier = bytes_to_identifier(av.identifier()?)?;
+            // an encrypted share's key data is ciphertext, not a share
+            super::ensure_unencrypted(share)?;
             let dv = dispatch_data_view(share)?;
             let key_bytes = dv.key_bytes()?;
             (

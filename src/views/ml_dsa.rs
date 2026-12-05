@@ -55,7 +55,7 @@ impl<'a> TryFrom<&'a Multikey> for View<'a> {
 
 impl<'a> AttrView for View<'a> {
     fn is_encrypted(&self) -> bool {
-        false
+        super::is_encrypted(self.mk)
     }
     fn is_secret_key(&self) -> bool {
         is_ml_dsa_priv(self.mk.codec)
@@ -81,6 +81,7 @@ impl<'a> DataView for View<'a> {
         if !self.is_secret_key() {
             return Err(AttributesError::NotSecretKey(self.mk.codec).into());
         }
+        super::ensure_unencrypted(self.mk)?;
         self.key_bytes()
     }
 }
