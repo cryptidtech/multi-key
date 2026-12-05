@@ -2,6 +2,7 @@
 use crate::views::dispatch::{
     dispatch_attr_view, dispatch_data_view, dispatch_fingerprint_view, public_form,
 };
+use crate::views::prefix;
 use crate::{
     AttrId, AttrView, Builder, CipherAttrView, ConvView, DataView, Error, FingerprintView,
     KdfAttrView, Multikey, OpenView, SealView, SignView, VerifyView,
@@ -191,7 +192,7 @@ impl<'a> ConvView for View<'a> {
         };
 
         // build an secp256k1 signing key so that we can derive the verifying key
-        let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice()[..SECRET_KEY_LENGTH]
+        let bytes: [u8; SECRET_KEY_LENGTH] = prefix(secret_bytes.as_slice(), SECRET_KEY_LENGTH)
             .try_into()
             .map_err(|_| {
                 ConversionsError::SecretKeyFailure("failed to get secret key bytes".to_string())
@@ -300,7 +301,7 @@ impl<'a> SignView for View<'a> {
 
         let secret_key = {
             // build an secp256k1 signing key so that we can derive the verifying key
-            let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice()[..SECRET_KEY_LENGTH]
+            let bytes: [u8; SECRET_KEY_LENGTH] = prefix(secret_bytes.as_slice(), SECRET_KEY_LENGTH)
                 .try_into()
                 .map_err(|_| {
                     ConversionsError::SecretKeyFailure("failed to get secret key bytes".to_string())
@@ -337,11 +338,11 @@ impl<'a> VerifyView for View<'a> {
         };
 
         // build an secp256k1 verifying key so that we can derive the verifying key
-        let bytes: [u8; PUBLIC_KEY_LENGTH] = key_bytes.as_slice()[..PUBLIC_KEY_LENGTH]
+        let bytes: [u8; PUBLIC_KEY_LENGTH] = prefix(key_bytes.as_slice(), PUBLIC_KEY_LENGTH)
             .try_into()
             .map_err(|_| {
-            ConversionsError::PublicKeyFailure("failed to get public key bytes".to_string())
-        })?;
+                ConversionsError::PublicKeyFailure("failed to get public key bytes".to_string())
+            })?;
 
         // create the verifying key
         let verifying_key = VerifyingKey::from_sec1_bytes(&bytes)
@@ -472,7 +473,7 @@ impl<'a> OpenView for View<'a> {
             kd.secret_bytes()?
         };
 
-        let secret = k256::SecretKey::from_slice(&secret_bytes[..SECRET_KEY_LENGTH])
+        let secret = k256::SecretKey::from_slice(prefix(&secret_bytes, SECRET_KEY_LENGTH))
             .map_err(|e| SealError::DecapsulationFailed(e.to_string()))?;
         let eph_pub = k256::PublicKey::from_sec1_bytes(&eph_bytes)
             .map_err(|_| SealError::InvalidFormat("invalid ephemeral public key".into()))?;
@@ -566,5 +567,55 @@ mod ecies_tests {
                 .open(&sealed, ephemeral.as_ref(), b"")
                 .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ViewBuilder;
+
+    /// key bytes shorter than a secp256k1 key are an error, not a panic
+    #[test]
+    fn test_short_key_bytes_are_errors() {
+        let short = |codec| {
+            Builder::new(codec)
+                .with_key_bytes(&[1u8; 5])
+                .try_build()
+                .unwrap()
+        };
+        let sk = short(Codec::Secp256K1Priv);
+        let pk = short(Codec::Secp256K1Pub);
+        let good = Builder::new_from_random_bytes(Codec::Secp256K1Priv, &mut rand::rng())
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let sig = ViewBuilder::new(&good)
+            .sign()
+            .build()
+            .unwrap()
+            .sign(b"msg", false, None)
+            .unwrap();
+        let good_pk = ViewBuilder::new(&good)
+            .conv()
+            .build()
+            .unwrap()
+            .to_public_key()
+            .unwrap();
+        let (sealed, ephemeral) = ViewBuilder::new(&good_pk)
+            .seal()
+            .build()
+            .unwrap()
+            .seal(b"msg", Codec::Chacha20Poly1305, b"")
+            .unwrap();
+
+        let verify = ViewBuilder::new(&pk).verify().build().unwrap();
+        assert!(verify.verify(&sig, Some(b"msg")).is_err());
+        let conv = ViewBuilder::new(&sk).conv().build().unwrap();
+        assert!(conv.to_public_key().is_err());
+        let sign = ViewBuilder::new(&sk).sign().build().unwrap();
+        assert!(sign.sign(b"msg", false, None).is_err());
+        let open = ViewBuilder::new(&sk).open().build().unwrap();
+        assert!(open.open(&sealed, ephemeral.as_ref(), b"").is_err());
     }
 }

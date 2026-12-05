@@ -4,6 +4,7 @@
 use crate::views::dispatch::{
     dispatch_attr_view, dispatch_data_view, dispatch_fingerprint_view, public_form,
 };
+use crate::views::prefix;
 use crate::{
     AttrId, AttrView, Builder, CipherAttrView, ConvView, DataView, Error, FingerprintView,
     KdfAttrView, Multikey, OpenView, SealView, SignView, VerifyView,
@@ -199,20 +200,23 @@ impl<'a> ConvView for View<'a> {
         let pub_bytes = match self.mk.codec {
             #[cfg(feature = "p256")]
             Codec::P256Priv => {
-                let sk = p256::ecdsa::SigningKey::from_slice(&secret_bytes[..P256_SECRET_LEN])
-                    .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
+                let sk =
+                    p256::ecdsa::SigningKey::from_slice(prefix(&secret_bytes, P256_SECRET_LEN))
+                        .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 sk.verifying_key().to_sec1_bytes().to_vec()
             }
             #[cfg(feature = "p384")]
             Codec::P384Priv => {
-                let sk = p384::ecdsa::SigningKey::from_slice(&secret_bytes[..P384_SECRET_LEN])
-                    .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
+                let sk =
+                    p384::ecdsa::SigningKey::from_slice(prefix(&secret_bytes, P384_SECRET_LEN))
+                        .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 sk.verifying_key().to_sec1_bytes().to_vec()
             }
             #[cfg(feature = "p521")]
             Codec::P521Priv => {
-                let sk = p521::ecdsa::SigningKey::from_slice(&secret_bytes[..P521_SECRET_LEN])
-                    .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
+                let sk =
+                    p521::ecdsa::SigningKey::from_slice(prefix(&secret_bytes, P521_SECRET_LEN))
+                        .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 let vk = p521::ecdsa::VerifyingKey::from(&sk);
                 vk.as_affine().to_sec1_point(true).as_bytes().to_vec()
             }
@@ -292,8 +296,9 @@ impl<'a> ConvView for View<'a> {
         let keypair_data = match self.mk.codec {
             #[cfg(feature = "p256")]
             Codec::P256Priv => {
-                let secret_key = p256::SecretKey::from_slice(&secret_bytes[..P256_SECRET_LEN])
-                    .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
+                let secret_key =
+                    p256::SecretKey::from_slice(prefix(&secret_bytes, P256_SECRET_LEN))
+                        .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 let vk = secret_key.public_key();
                 let uncompressed = vk.as_affine().to_sec1_point(false);
                 let ssh_point =
@@ -307,8 +312,9 @@ impl<'a> ConvView for View<'a> {
             }
             #[cfg(feature = "p384")]
             Codec::P384Priv => {
-                let secret_key = p384::SecretKey::from_slice(&secret_bytes[..P384_SECRET_LEN])
-                    .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
+                let secret_key =
+                    p384::SecretKey::from_slice(prefix(&secret_bytes, P384_SECRET_LEN))
+                        .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 let vk = secret_key.public_key();
                 let uncompressed = vk.as_affine().to_sec1_point(false);
                 let ssh_point =
@@ -322,8 +328,9 @@ impl<'a> ConvView for View<'a> {
             }
             #[cfg(feature = "p521")]
             Codec::P521Priv => {
-                let secret_key = p521::SecretKey::from_slice(&secret_bytes[..P521_SECRET_LEN])
-                    .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
+                let secret_key =
+                    p521::SecretKey::from_slice(prefix(&secret_bytes, P521_SECRET_LEN))
+                        .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 let vk = secret_key.public_key();
                 let uncompressed = vk.as_affine().to_sec1_point(false);
                 let ssh_point =
@@ -361,7 +368,7 @@ impl<'a> SignView for View<'a> {
             #[cfg(feature = "p256")]
             Codec::P256Priv => {
                 use p256::ecdsa::{Signature, SigningKey, signature::Signer};
-                let sk = SigningKey::from_slice(&secret_bytes[..P256_SECRET_LEN])
+                let sk = SigningKey::from_slice(prefix(&secret_bytes, P256_SECRET_LEN))
                     .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 let signature: Signature = sk
                     .try_sign(msg)
@@ -371,7 +378,7 @@ impl<'a> SignView for View<'a> {
             #[cfg(feature = "p384")]
             Codec::P384Priv => {
                 use p384::ecdsa::{Signature, SigningKey, signature::Signer};
-                let sk = SigningKey::from_slice(&secret_bytes[..P384_SECRET_LEN])
+                let sk = SigningKey::from_slice(prefix(&secret_bytes, P384_SECRET_LEN))
                     .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 let signature: Signature = sk
                     .try_sign(msg)
@@ -381,7 +388,7 @@ impl<'a> SignView for View<'a> {
             #[cfg(feature = "p521")]
             Codec::P521Priv => {
                 use p521::ecdsa::{Signature, SigningKey, signature::Signer};
-                let sk = SigningKey::from_slice(&secret_bytes[..P521_SECRET_LEN])
+                let sk = SigningKey::from_slice(prefix(&secret_bytes, P521_SECRET_LEN))
                     .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 let signature: Signature = sk
                     .try_sign(msg)
@@ -627,7 +634,7 @@ impl<'a> OpenView for View<'a> {
         let pt = match self.mk.codec {
             #[cfg(feature = "p256")]
             Codec::P256Priv => {
-                let secret = p256::SecretKey::from_slice(&secret_bytes[..P256_SECRET_LEN])
+                let secret = p256::SecretKey::from_slice(prefix(&secret_bytes, P256_SECRET_LEN))
                     .map_err(|e| SealError::DecapsulationFailed(e.to_string()))?;
                 let eph_pub = p256::PublicKey::from_sec1_bytes(&eph_bytes)
                     .map_err(|_| SealError::InvalidFormat("invalid ephemeral public key".into()))?;
@@ -643,7 +650,7 @@ impl<'a> OpenView for View<'a> {
             }
             #[cfg(feature = "p384")]
             Codec::P384Priv => {
-                let secret = p384::SecretKey::from_slice(&secret_bytes[..P384_SECRET_LEN])
+                let secret = p384::SecretKey::from_slice(prefix(&secret_bytes, P384_SECRET_LEN))
                     .map_err(|e| SealError::DecapsulationFailed(e.to_string()))?;
                 let eph_pub = p384::PublicKey::from_sec1_bytes(&eph_bytes)
                     .map_err(|_| SealError::InvalidFormat("invalid ephemeral public key".into()))?;
@@ -659,7 +666,7 @@ impl<'a> OpenView for View<'a> {
             }
             #[cfg(feature = "p521")]
             Codec::P521Priv => {
-                let secret = p521::SecretKey::from_slice(&secret_bytes[..P521_SECRET_LEN])
+                let secret = p521::SecretKey::from_slice(prefix(&secret_bytes, P521_SECRET_LEN))
                     .map_err(|e| SealError::DecapsulationFailed(e.to_string()))?;
                 let eph_pub = p521::PublicKey::from_sec1_bytes(&eph_bytes)
                     .map_err(|_| SealError::InvalidFormat("invalid ephemeral public key".into()))?;
@@ -773,5 +780,56 @@ mod ecies_tests {
                 .open(&sealed, ephemeral.as_ref(), b"")
                 .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ViewBuilder;
+
+    /// secret key bytes shorter than a NIST-P key are an error, not a panic
+    #[test]
+    fn test_short_key_bytes_are_errors() {
+        let mut codecs = Vec::new();
+        #[cfg(feature = "p256")]
+        codecs.push(Codec::P256Priv);
+        #[cfg(feature = "p384")]
+        codecs.push(Codec::P384Priv);
+        #[cfg(feature = "p521")]
+        codecs.push(Codec::P521Priv);
+        for codec in codecs {
+            let sk = Builder::new(codec)
+                .with_key_bytes(&[1u8; 5])
+                .try_build()
+                .unwrap();
+            let good = Builder::new_from_random_bytes(codec, &mut rand::rng())
+                .unwrap()
+                .try_build()
+                .unwrap();
+            let good_pk = ViewBuilder::new(&good)
+                .conv()
+                .build()
+                .unwrap()
+                .to_public_key()
+                .unwrap();
+            let (sealed, ephemeral) = ViewBuilder::new(&good_pk)
+                .seal()
+                .build()
+                .unwrap()
+                .seal(b"msg", Codec::Chacha20Poly1305, b"")
+                .unwrap();
+
+            let conv = ViewBuilder::new(&sk).conv().build().unwrap();
+            assert!(conv.to_public_key().is_err(), "{codec}");
+            assert!(conv.to_ssh_private_key().is_err(), "{codec}");
+            let sign = ViewBuilder::new(&sk).sign().build().unwrap();
+            assert!(sign.sign(b"msg", false, None).is_err(), "{codec}");
+            let open = ViewBuilder::new(&sk).open().build().unwrap();
+            assert!(
+                open.open(&sealed, ephemeral.as_ref(), b"").is_err(),
+                "{codec}"
+            );
+        }
     }
 }
