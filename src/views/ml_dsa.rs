@@ -4,6 +4,7 @@
 use crate::views::dispatch::{
     dispatch_attr_view, dispatch_conv_view, dispatch_data_view, public_form,
 };
+use crate::views::signature_codec::check_signature_codec;
 use crate::{
     AttrId, AttrView, Builder, ConvView, DataView, Error, FingerprintView, Multikey, SignView,
     VerifyView,
@@ -40,6 +41,16 @@ const ML_DSA_87_PUBLIC_KEY_LENGTH: usize = 2592;
 
 const ML_DSA_65_SIGNATURE_LENGTH: usize = 3309;
 const ML_DSA_87_SIGNATURE_LENGTH: usize = 4627;
+
+/// The Multisig codec `sign` produces, and `verify` accepts, for an ML-DSA
+/// key codec.
+fn sig_codec(codec: Codec) -> Result<Codec, Error> {
+    match codec {
+        Codec::MlDsa65Priv | Codec::MlDsa65Pub => Ok(Codec::MlDsa65Msig),
+        Codec::MlDsa87Priv | Codec::MlDsa87Pub => Ok(Codec::MlDsa87Msig),
+        _ => Err(ConversionsError::UnsupportedCodec(codec).into()),
+    }
+}
 
 pub(crate) struct View<'a> {
     mk: &'a Multikey,
@@ -253,7 +264,7 @@ impl<'a> SignView for View<'a> {
             let kd = dispatch_data_view(self.mk)?;
             kd.secret_bytes()?
         };
-        let (signature, codec) = match (self.mk.codec, secret_bytes.len()) {
+        let signature = match (self.mk.codec, secret_bytes.len()) {
             (Codec::MlDsa65Priv, ML_DSA_SEED_LENGTH) => {
                 let seed_bytes: [u8; ML_DSA_SEED_LENGTH] =
                     secret_bytes.as_slice().try_into().map_err(|_| {
@@ -261,10 +272,7 @@ impl<'a> SignView for View<'a> {
                     })?;
                 let seed = Seed::from(seed_bytes);
                 let kp = SigningKey::<MlDsa65>::from_seed(&seed);
-                (
-                    kp.sign(msg).encode().as_slice().to_vec(),
-                    Codec::MlDsa65Msig,
-                )
+                kp.sign(msg).encode().as_slice().to_vec()
             }
             (Codec::MlDsa87Priv, ML_DSA_SEED_LENGTH) => {
                 let seed_bytes: [u8; ML_DSA_SEED_LENGTH] =
@@ -273,10 +281,7 @@ impl<'a> SignView for View<'a> {
                     })?;
                 let seed = Seed::from(seed_bytes);
                 let kp = SigningKey::<MlDsa87>::from_seed(&seed);
-                (
-                    kp.sign(msg).encode().as_slice().to_vec(),
-                    Codec::MlDsa87Msig,
-                )
+                kp.sign(msg).encode().as_slice().to_vec()
             }
             _ => {
                 return Err(ConversionsError::SecretKeyFailure(
@@ -286,7 +291,7 @@ impl<'a> SignView for View<'a> {
             }
         };
 
-        let mut ms = ms::Builder::new(codec).with_signature_bytes(&signature);
+        let mut ms = ms::Builder::new(sig_codec(self.mk.codec)?).with_signature_bytes(&signature);
         if combined {
             ms = ms.with_message_bytes(&msg);
         }
@@ -296,6 +301,7 @@ impl<'a> SignView for View<'a> {
 
 impl<'a> VerifyView for View<'a> {
     fn verify(&self, sig: &multi_sig::Multisig, msg: Option<&[u8]>) -> Result<(), Error> {
+        check_signature_codec(sig, sig_codec(self.mk.codec)?)?;
         let msg_bytes = if let Some(m) = msg {
             m
         } else if !sig.message.is_empty() {
@@ -349,5 +355,21 @@ impl<'a> VerifyView for View<'a> {
                 VerifyError::BadSignature("invalid public key or signature length".into()).into(),
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// a signature whose codec was rewritten to one this view's sign path
+    /// does not produce is rejected
+    #[test]
+    fn test_rejects_wrong_signature_codec() {
+        crate::views::signature_codec::test_util::assert_rejects_signature_codec(
+            Codec::MlDsa65Priv,
+            None,
+            Codec::MlDsa87Msig,
+        );
     }
 }

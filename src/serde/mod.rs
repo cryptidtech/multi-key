@@ -696,4 +696,70 @@ mod tests {
         let bogus = AttrId::deserialize(StrDeserializer::<Error>::new("bogus"));
         assert!(bogus.is_err());
     }
+
+    /// A one-`u8` deserializer for a non-self-describing binary format. Like
+    /// postcard, it refuses `deserialize_any` because the input carries no
+    /// type information.
+    struct NonSelfDescribing(u8);
+
+    impl<'de> serde::Deserializer<'de> for NonSelfDescribing {
+        type Error = serde::de::value::Error;
+
+        fn deserialize_any<V>(self, _visitor: V) -> Result<V::Value, Self::Error>
+        where
+            V: serde::de::Visitor<'de>,
+        {
+            Err(serde::de::Error::custom("deserialize_any is not supported"))
+        }
+
+        fn deserialize_u8<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+        where
+            V: serde::de::Visitor<'de>,
+        {
+            visitor.visit_u8(self.0)
+        }
+
+        fn is_human_readable(&self) -> bool {
+            false
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u16 u32 u64 u128 f32 f64 char str string
+            bytes byte_buf option unit unit_struct newtype_struct seq tuple
+            tuple_struct map struct enum identifier ignored_any
+        }
+    }
+
+    /// `AttrId` deserializes from a format without `deserialize_any`, from a
+    /// format that widens the code to a `u64`, and round-trips
+    /// through CBOR and JSON; a widened code that does not fit in a `u8` is
+    /// rejected
+    #[test]
+    fn test_attrid_serde_round_trip() {
+        use crate::AttrId;
+        use serde::{
+            Deserialize,
+            de::{IntoDeserializer, value::Error},
+        };
+        let ids: Vec<AttrId> = (0..=u8::MAX)
+            .filter_map(|code| AttrId::try_from(code).ok())
+            .collect();
+        for id in ids {
+            let strict = AttrId::deserialize(NonSelfDescribing(id.code()));
+            assert!(strict.ok() == Some(id), "{id}");
+            let widened = AttrId::deserialize(IntoDeserializer::<Error>::into_deserializer(
+                u64::from(id.code()),
+            ));
+            assert!(widened.ok() == Some(id), "{id}");
+            let cbor = serde_cbor_2::to_vec(&id).unwrap();
+            assert!(
+                serde_cbor_2::from_slice::<AttrId>(&cbor).unwrap() == id,
+                "{id}"
+            );
+            let json = serde_json::to_string(&id).unwrap();
+            assert!(serde_json::from_str::<AttrId>(&json).unwrap() == id, "{id}");
+        }
+        let too_big = AttrId::deserialize(IntoDeserializer::<Error>::into_deserializer(256u64));
+        assert!(too_big.is_err());
+    }
 }

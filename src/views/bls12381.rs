@@ -4,6 +4,8 @@ use crate::views::dispatch::{
     dispatch_attr_view, dispatch_data_view, dispatch_disclosure_view, dispatch_fingerprint_view,
     dispatch_threshold_attr_view, public_form,
 };
+use crate::views::prefix;
+use crate::views::signature_codec::check_signature_codec;
 use crate::{
     AttrId, AttrView, Builder, CipherAttrView, ConvView, DataView, Error, FingerprintView,
     KdfAttrView, Multikey, OpenView, SealView, SignView, ThresholdAttrView, ThresholdView,
@@ -180,6 +182,21 @@ impl<'a> TryDecodeFrom<'a> for ThresholdData {
         };
 
         Ok((Self(shares), ptr))
+    }
+}
+
+/// The Multisig codec `sign` produces, and `verify` accepts, for a BLS12-381
+/// key codec. A share key signs to a signature share. A full key signs to a
+/// full signature, and combining signature shares on the Multisig keeps the
+/// full signature codec, so the group public key verifies a combined
+/// signature under that codec too.
+fn sig_codec(codec: Codec) -> Result<Codec, Error> {
+    match codec {
+        Codec::Bls12381G1Priv | Codec::Bls12381G1Pub => Ok(Codec::Bls12381G1Msig),
+        Codec::Bls12381G1PrivShare | Codec::Bls12381G1PubShare => Ok(Codec::Bls12381G1ShareMsig),
+        Codec::Bls12381G2Priv | Codec::Bls12381G2Pub => Ok(Codec::Bls12381G2Msig),
+        Codec::Bls12381G2PrivShare | Codec::Bls12381G2PubShare => Ok(Codec::Bls12381G2ShareMsig),
+        _ => Err(ConversionsError::UnsupportedCodec(codec).into()),
     }
 }
 
@@ -391,13 +408,14 @@ impl<'a> ConvView for View<'a> {
 
         match self.mk.codec {
             Codec::Bls12381G1Priv => {
-                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes.as_slice()[..SECRET_KEY_BYTES]
-                    .try_into()
-                    .map_err(|_| {
-                        ConversionsError::SecretKeyFailure(
-                            "failed to get secret key bytes".to_string(),
-                        )
-                    })?;
+                let bytes: [u8; SECRET_KEY_BYTES] =
+                    prefix(secret_bytes.as_slice(), SECRET_KEY_BYTES)
+                        .try_into()
+                        .map_err(|_| {
+                            ConversionsError::SecretKeyFailure(
+                                "failed to get secret key bytes".to_string(),
+                            )
+                        })?;
                 let secret_key: SecretKey<Bls12381G1Impl> = {
                     let sk = Option::from(SecretKey::from_be_bytes(&bytes));
                     sk.ok_or(ConversionsError::SecretKeyFailure(
@@ -436,13 +454,14 @@ impl<'a> ConvView for View<'a> {
                     .try_build()
             }
             Codec::Bls12381G2Priv => {
-                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes.as_slice()[..SECRET_KEY_BYTES]
-                    .try_into()
-                    .map_err(|_| {
-                        ConversionsError::SecretKeyFailure(
-                            "failed to get secret key bytes".to_string(),
-                        )
-                    })?;
+                let bytes: [u8; SECRET_KEY_BYTES] =
+                    prefix(secret_bytes.as_slice(), SECRET_KEY_BYTES)
+                        .try_into()
+                        .map_err(|_| {
+                            ConversionsError::SecretKeyFailure(
+                                "failed to get secret key bytes".to_string(),
+                            )
+                        })?;
                 let secret_key: SecretKey<Bls12381G2Impl> = {
                     let sk = Option::from(SecretKey::from_be_bytes(&bytes));
                     sk.ok_or(ConversionsError::SecretKeyFailure(
@@ -692,13 +711,14 @@ impl<'a> SignView for View<'a> {
 
         match self.mk.codec {
             Codec::Bls12381G1Priv => {
-                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes.as_slice()[..SECRET_KEY_BYTES]
-                    .try_into()
-                    .map_err(|_| {
-                        ConversionsError::SecretKeyFailure(
-                            "failed to get secret key bytes".to_string(),
-                        )
-                    })?;
+                let bytes: [u8; SECRET_KEY_BYTES] =
+                    prefix(secret_bytes.as_slice(), SECRET_KEY_BYTES)
+                        .try_into()
+                        .map_err(|_| {
+                            ConversionsError::SecretKeyFailure(
+                                "failed to get secret key bytes".to_string(),
+                            )
+                        })?;
                 let secret_key: SecretKey<Bls12381G1Impl> = {
                     let sk = Option::from(SecretKey::from_be_bytes(&bytes));
                     sk.ok_or(ConversionsError::SecretKeyFailure(
@@ -711,7 +731,7 @@ impl<'a> SignView for View<'a> {
                     .map_err(|e| SignError::SigningFailed(e.to_string()))?;
 
                 let mut ms = ms::Builder::new_from_bls_signature_with_codec(
-                    Codec::Bls12381G1Msig,
+                    sig_codec(self.mk.codec)?,
                     &signature,
                 )?;
                 if combined {
@@ -735,7 +755,7 @@ impl<'a> SignView for View<'a> {
                     .map_err(|e| SignError::SigningFailed(e.to_string()))?;
 
                 let mut ms = ms::Builder::new_from_bls_signature_share_with_codec(
-                    Codec::Bls12381G1ShareMsig,
+                    sig_codec(self.mk.codec)?,
                     threshold,
                     limit,
                     &signature,
@@ -746,13 +766,14 @@ impl<'a> SignView for View<'a> {
                 Ok(ms.try_build()?)
             }
             Codec::Bls12381G2Priv => {
-                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes.as_slice()[..SECRET_KEY_BYTES]
-                    .try_into()
-                    .map_err(|_| {
-                        ConversionsError::SecretKeyFailure(
-                            "failed to get secret key bytes".to_string(),
-                        )
-                    })?;
+                let bytes: [u8; SECRET_KEY_BYTES] =
+                    prefix(secret_bytes.as_slice(), SECRET_KEY_BYTES)
+                        .try_into()
+                        .map_err(|_| {
+                            ConversionsError::SecretKeyFailure(
+                                "failed to get secret key bytes".to_string(),
+                            )
+                        })?;
                 let secret_key: SecretKey<Bls12381G2Impl> = {
                     let sk = Option::from(SecretKey::from_be_bytes(&bytes));
                     sk.ok_or(ConversionsError::SecretKeyFailure(
@@ -765,7 +786,7 @@ impl<'a> SignView for View<'a> {
                     .map_err(|e| SignError::SigningFailed(e.to_string()))?;
 
                 let mut ms = ms::Builder::new_from_bls_signature_with_codec(
-                    Codec::Bls12381G2Msig,
+                    sig_codec(self.mk.codec)?,
                     &signature,
                 )?;
                 if combined {
@@ -788,7 +809,7 @@ impl<'a> SignView for View<'a> {
                     .sign(sig_scheme, msg)
                     .map_err(|e| SignError::SigningFailed(e.to_string()))?;
                 let mut ms = ms::Builder::new_from_bls_signature_share_with_codec(
-                    Codec::Bls12381G2ShareMsig,
+                    sig_codec(self.mk.codec)?,
                     threshold,
                     limit,
                     &signature,
@@ -824,13 +845,14 @@ impl<'a> ThresholdView for View<'a> {
 
         match self.mk.codec {
             Codec::Bls12381G1Priv => {
-                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes.as_slice()[..SECRET_KEY_BYTES]
-                    .try_into()
-                    .map_err(|_| {
-                        ConversionsError::SecretKeyFailure(
-                            "failed to get secret key bytes".to_string(),
-                        )
-                    })?;
+                let bytes: [u8; SECRET_KEY_BYTES] =
+                    prefix(secret_bytes.as_slice(), SECRET_KEY_BYTES)
+                        .try_into()
+                        .map_err(|_| {
+                            ConversionsError::SecretKeyFailure(
+                                "failed to get secret key bytes".to_string(),
+                            )
+                        })?;
                 let secret_key: SecretKey<Bls12381G1Impl> = {
                     let sk = Option::from(SecretKey::from_be_bytes(&bytes));
                     sk.ok_or(ConversionsError::SecretKeyFailure(
@@ -864,13 +886,14 @@ impl<'a> ThresholdView for View<'a> {
                 Ok(shares)
             }
             Codec::Bls12381G2Priv => {
-                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes.as_slice()[..SECRET_KEY_BYTES]
-                    .try_into()
-                    .map_err(|_| {
-                        ConversionsError::SecretKeyFailure(
-                            "failed to get secret key bytes".to_string(),
-                        )
-                    })?;
+                let bytes: [u8; SECRET_KEY_BYTES] =
+                    prefix(secret_bytes.as_slice(), SECRET_KEY_BYTES)
+                        .try_into()
+                        .map_err(|_| {
+                            ConversionsError::SecretKeyFailure(
+                                "failed to get secret key bytes".to_string(),
+                            )
+                        })?;
                 let secret_key: SecretKey<Bls12381G2Impl> = {
                     let sk = Option::from(SecretKey::from_be_bytes(&bytes));
                     sk.ok_or(ConversionsError::SecretKeyFailure(
@@ -1187,6 +1210,7 @@ impl<'a> VerifyView for View<'a> {
     /// downgrade heuristic described in the security audit (M1).
     fn verify(&self, multisig: &Multisig, msg: Option<&[u8]>) -> Result<(), Error> {
         let pubmk = public_form(self.mk)?;
+        check_signature_codec(multisig, sig_codec(pubmk.codec)?)?;
 
         // get the secret key bytes
         let key_bytes = {
@@ -1210,9 +1234,12 @@ impl<'a> VerifyView for View<'a> {
                 let sig = sv.sig_bytes().map_err(|_| VerifyError::MissingSignature)?;
 
                 let group_encoding: G1Projective = {
-                    let bytes: [u8; G1_PUBLIC_KEY_BYTES] = sig.as_slice()[..G1_PUBLIC_KEY_BYTES]
-                        .try_into()
-                        .map_err(|e: TryFromSliceError| VerifyError::BadSignature(e.to_string()))?;
+                    let bytes: [u8; G1_PUBLIC_KEY_BYTES] =
+                        prefix(sig.as_slice(), G1_PUBLIC_KEY_BYTES)
+                            .try_into()
+                            .map_err(|e: TryFromSliceError| {
+                                VerifyError::BadSignature(e.to_string())
+                            })?;
                     let res = Option::from(G1Projective::from_compressed(&bytes));
                     res.ok_or(VerifyError::BadSignature(
                         "failed to deserialize group encoding".to_string(),
@@ -1314,9 +1341,12 @@ impl<'a> VerifyView for View<'a> {
                 let sig = sv.sig_bytes().map_err(|_| VerifyError::MissingSignature)?;
 
                 let group_encoding: G2Projective = {
-                    let bytes: [u8; G2_PUBLIC_KEY_BYTES] = sig.as_slice()[..G2_PUBLIC_KEY_BYTES]
-                        .try_into()
-                        .map_err(|e: TryFromSliceError| VerifyError::BadSignature(e.to_string()))?;
+                    let bytes: [u8; G2_PUBLIC_KEY_BYTES] =
+                        prefix(sig.as_slice(), G2_PUBLIC_KEY_BYTES)
+                            .try_into()
+                            .map_err(|e: TryFromSliceError| {
+                                VerifyError::BadSignature(e.to_string())
+                            })?;
                     let res = Option::from(G2Projective::from_compressed(&bytes));
                     res.ok_or(VerifyError::BadSignature(
                         "failed to deserialize group encoding".to_string(),
@@ -1513,11 +1543,14 @@ impl<'a> OpenView for View<'a> {
 
         match self.mk.codec {
             Codec::Bls12381G1Priv => {
-                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes.as_slice()[..SECRET_KEY_BYTES]
-                    .try_into()
-                    .map_err(|_| {
-                        SealError::DecapsulationFailed("invalid BLS G1 secret key length".into())
-                    })?;
+                let bytes: [u8; SECRET_KEY_BYTES] =
+                    prefix(secret_bytes.as_slice(), SECRET_KEY_BYTES)
+                        .try_into()
+                        .map_err(|_| {
+                            SealError::DecapsulationFailed(
+                                "invalid BLS G1 secret key length".into(),
+                            )
+                        })?;
                 let secret_key: SecretKey<Bls12381G1Impl> =
                     Option::from(SecretKey::from_be_bytes(&bytes)).ok_or_else(|| {
                         SealError::DecapsulationFailed("invalid BLS G1 secret key bytes".into())
@@ -1537,11 +1570,14 @@ impl<'a> OpenView for View<'a> {
                     })
             }
             Codec::Bls12381G2Priv => {
-                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes.as_slice()[..SECRET_KEY_BYTES]
-                    .try_into()
-                    .map_err(|_| {
-                        SealError::DecapsulationFailed("invalid BLS G2 secret key length".into())
-                    })?;
+                let bytes: [u8; SECRET_KEY_BYTES] =
+                    prefix(secret_bytes.as_slice(), SECRET_KEY_BYTES)
+                        .try_into()
+                        .map_err(|_| {
+                            SealError::DecapsulationFailed(
+                                "invalid BLS G2 secret key length".into(),
+                            )
+                        })?;
                 let secret_key: SecretKey<Bls12381G2Impl> =
                     Option::from(SecretKey::from_be_bytes(&bytes)).ok_or_else(|| {
                         SealError::DecapsulationFailed("invalid BLS G2 secret key bytes".into())
@@ -1562,5 +1598,86 @@ impl<'a> OpenView for View<'a> {
             }
             _ => Err(SealError::NotDecapsulationKey.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ViewBuilder;
+
+    /// key and signature bytes shorter than BLS12-381 needs are an error, not
+    /// a panic
+    #[test]
+    fn test_short_key_bytes_are_errors() {
+        let scheme = SchemeTypeId::Basic.code();
+        let short_sig = |codec| {
+            ms::Builder::new(codec)
+                .with_scheme(scheme)
+                .with_signature_bytes(&[1u8; 5])
+                .try_build()
+                .unwrap()
+        };
+        let mut sealed = None;
+        for (priv_codec, msig_codec) in [
+            (Codec::Bls12381G1Priv, Codec::Bls12381G1Msig),
+            (Codec::Bls12381G2Priv, Codec::Bls12381G2Msig),
+        ] {
+            let good = Builder::new_from_random_bytes(priv_codec, &mut rand::rng())
+                .unwrap()
+                .try_build()
+                .unwrap();
+            let good_pk = ViewBuilder::new(&good)
+                .conv()
+                .build()
+                .unwrap()
+                .to_public_key()
+                .unwrap();
+            let verify = ViewBuilder::new(&good_pk).verify().build().unwrap();
+            assert!(
+                verify.verify(&short_sig(msig_codec), Some(b"msg")).is_err(),
+                "{priv_codec}"
+            );
+            let (blob, _) = ViewBuilder::new(&good_pk)
+                .seal()
+                .build()
+                .unwrap()
+                .seal(b"msg", Codec::Chacha20Poly1305, b"")
+                .unwrap();
+            let sealed = sealed.get_or_insert(blob);
+
+            let sk = Builder::new(priv_codec)
+                .with_key_bytes(&[1u8; 5])
+                .try_build()
+                .unwrap();
+            let conv = ViewBuilder::new(&sk).conv().build().unwrap();
+            assert!(conv.to_public_key().is_err(), "{priv_codec}");
+            let sign = ViewBuilder::new(&sk).sign().build().unwrap();
+            assert!(
+                sign.sign(b"msg", false, Some(scheme)).is_err(),
+                "{priv_codec}"
+            );
+            let threshold = ViewBuilder::new(&sk).threshold().build().unwrap();
+            assert!(threshold.split(2, 3).is_err(), "{priv_codec}");
+            let open = ViewBuilder::new(&sk).open().build().unwrap();
+            assert!(open.open(sealed, None, b"").is_err(), "{priv_codec}");
+        }
+    }
+
+    /// a signature whose codec was rewritten to one this view's sign path
+    /// does not produce for the key is rejected
+    #[test]
+    fn test_rejects_wrong_signature_codec() {
+        let scheme = Some(SchemeTypeId::Basic.code());
+        crate::views::signature_codec::test_util::assert_rejects_signature_codec(
+            Codec::Bls12381G1Priv,
+            scheme,
+            Codec::Bls12381G2Msig,
+        );
+        crate::views::signature_codec::test_util::assert_rejects_signature_codec(
+            Codec::Bls12381G2Priv,
+            scheme,
+            Codec::Bls12381G1Msig,
+        );
     }
 }

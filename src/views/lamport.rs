@@ -8,6 +8,7 @@
 //! signature by the same Lamport public key.
 
 use crate::views::dispatch::{dispatch_attr_view, dispatch_data_view, public_form};
+use crate::views::signature_codec::check_signature_codec;
 use crate::{
     AttrId, AttrView, Builder, ConvView, DataView, Error, FingerprintView, Multikey, SignView,
     ThresholdView, VerifyView,
@@ -283,19 +284,26 @@ fn public_codec(codec: Codec) -> Result<Codec, Error> {
     }
 }
 
+/// The Multisig codec `sign` produces for a full key, and `verify` accepts,
+/// for a Lamport key codec. Combining signature shares on the
+/// Multisig yields this codec too.
 fn sig_codec(codec: Codec) -> Result<Codec, Error> {
     match codec {
-        Codec::LamportSha3256Priv => Ok(Codec::LamportSha3256Sig),
-        Codec::LamportSha3384Priv => Ok(Codec::LamportSha3384Sig),
-        Codec::LamportSha3512Priv => Ok(Codec::LamportSha3512Sig),
-        Codec::LamportSha2256Priv => Ok(Codec::LamportSha2256Sig),
-        Codec::LamportSha2384Priv => Ok(Codec::LamportSha2384Sig),
-        Codec::LamportSha2512Priv => Ok(Codec::LamportSha2512Sig),
-        Codec::LamportBlake2B512Priv => Ok(Codec::LamportBlake2B512Sig),
-        Codec::LamportBlake2S256Priv => Ok(Codec::LamportBlake2S256Sig),
-        Codec::LamportBlake3256Priv => Ok(Codec::LamportBlake3256Sig),
-        Codec::LamportShake128Priv => Ok(Codec::LamportShake128Sig),
-        Codec::LamportShake256Priv => Ok(Codec::LamportShake256Sig),
+        Codec::LamportSha3256Priv | Codec::LamportSha3256Pub => Ok(Codec::LamportSha3256Sig),
+        Codec::LamportSha3384Priv | Codec::LamportSha3384Pub => Ok(Codec::LamportSha3384Sig),
+        Codec::LamportSha3512Priv | Codec::LamportSha3512Pub => Ok(Codec::LamportSha3512Sig),
+        Codec::LamportSha2256Priv | Codec::LamportSha2256Pub => Ok(Codec::LamportSha2256Sig),
+        Codec::LamportSha2384Priv | Codec::LamportSha2384Pub => Ok(Codec::LamportSha2384Sig),
+        Codec::LamportSha2512Priv | Codec::LamportSha2512Pub => Ok(Codec::LamportSha2512Sig),
+        Codec::LamportBlake2B512Priv | Codec::LamportBlake2B512Pub => {
+            Ok(Codec::LamportBlake2B512Sig)
+        }
+        Codec::LamportBlake2S256Priv | Codec::LamportBlake2S256Pub => {
+            Ok(Codec::LamportBlake2S256Sig)
+        }
+        Codec::LamportBlake3256Priv | Codec::LamportBlake3256Pub => Ok(Codec::LamportBlake3256Sig),
+        Codec::LamportShake128Priv | Codec::LamportShake128Pub => Ok(Codec::LamportShake128Sig),
+        Codec::LamportShake256Priv | Codec::LamportShake256Pub => Ok(Codec::LamportShake256Sig),
         _ => Err(SignError::NotSigningKey.into()),
     }
 }
@@ -597,6 +605,7 @@ impl<'a> VerifyView for View<'a> {
         };
 
         let pubmk = public_form(self.mk)?;
+        check_signature_codec(multisig, sig_codec(pubmk.codec)?)?;
         let key_bytes = {
             let kd = dispatch_data_view(&pubmk)?;
             kd.key_bytes()?
@@ -821,5 +830,16 @@ mod tests {
             .unwrap()
             .verify(&combined, Some(msg))
             .unwrap();
+    }
+
+    /// a signature whose codec was rewritten to one this view's sign path
+    /// does not produce is rejected
+    #[test]
+    fn test_rejects_wrong_signature_codec() {
+        crate::views::signature_codec::test_util::assert_rejects_signature_codec(
+            Codec::LamportSha3256Priv,
+            None,
+            Codec::LamportSha2256Sig,
+        );
     }
 }

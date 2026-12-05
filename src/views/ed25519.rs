@@ -2,6 +2,8 @@
 use crate::views::dispatch::{
     dispatch_attr_view, dispatch_data_view, dispatch_fingerprint_view, public_form,
 };
+use crate::views::prefix;
+use crate::views::signature_codec::check_signature_codec;
 use crate::{
     AttrId, AttrView, Builder, CipherAttrView, ConvView, DataView, Error, FingerprintView,
     KdfAttrView, Multikey, SignView, VerifyView,
@@ -16,6 +18,9 @@ use multi_sig::{Multisig, ViewBuilder, ms};
 use multi_trait::TryDecodeFrom;
 use multi_util::Varuint;
 use zeroize::Zeroizing;
+
+/// The Multisig codec this view's `sign` produces and its `verify` accepts.
+const SIG_CODEC: Codec = Codec::EddsaMsig;
 
 pub(crate) struct View<'a> {
     mk: &'a Multikey,
@@ -176,7 +181,7 @@ impl<'a> ConvView for View<'a> {
         };
 
         // build an Ed25519 signing key so that we can derive the verifying key
-        let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice()[..SECRET_KEY_LENGTH]
+        let bytes: [u8; SECRET_KEY_LENGTH] = prefix(secret_bytes.as_slice(), SECRET_KEY_LENGTH)
             .try_into()
             .map_err(|_| {
                 ConversionsError::SecretKeyFailure("failed to get secret key bytes".to_string())
@@ -201,11 +206,11 @@ impl<'a> ConvView for View<'a> {
         };
 
         // get the key bytes in a fix length slice
-        let bytes: [u8; PUBLIC_KEY_LENGTH] = key_bytes.as_slice()[..PUBLIC_KEY_LENGTH]
+        let bytes: [u8; PUBLIC_KEY_LENGTH] = prefix(key_bytes.as_slice(), PUBLIC_KEY_LENGTH)
             .try_into()
             .map_err(|_| {
-            ConversionsError::PublicKeyFailure("failed to get key bytes".to_string())
-        })?;
+                ConversionsError::PublicKeyFailure("failed to get key bytes".to_string())
+            })?;
 
         Ok(ssh_key::PublicKey::new(
             ssh_key::public::KeyData::Ed25519(ssh_key::public::Ed25519PublicKey(bytes)),
@@ -222,7 +227,7 @@ impl<'a> ConvView for View<'a> {
         };
 
         // build an Ed25519 signing key so that we can derive the verifying key
-        let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice()[..SECRET_KEY_LENGTH]
+        let bytes: [u8; SECRET_KEY_LENGTH] = prefix(secret_bytes.as_slice(), SECRET_KEY_LENGTH)
             .try_into()
             .map_err(|_| {
                 ConversionsError::SecretKeyFailure("failed to get secret key bytes".to_string())
@@ -230,12 +235,12 @@ impl<'a> ConvView for View<'a> {
 
         let pk = self.to_public_key()?;
         let data = dispatch_data_view(&pk)?;
-        let public_bytes: [u8; PUBLIC_KEY_LENGTH] = data.key_bytes()?.as_slice()
-            [..PUBLIC_KEY_LENGTH]
-            .try_into()
-            .map_err(|_| {
-                ConversionsError::PublicKeyFailure("failed to get public key bytes".to_string())
-            })?;
+        let public_bytes: [u8; PUBLIC_KEY_LENGTH] =
+            prefix(data.key_bytes()?.as_slice(), PUBLIC_KEY_LENGTH)
+                .try_into()
+                .map_err(|_| {
+                    ConversionsError::PublicKeyFailure("failed to get public key bytes".to_string())
+                })?;
 
         Ok(ssh_key::PrivateKey::new(
             ssh_key::private::KeypairData::Ed25519(ssh_key::private::Ed25519Keypair {
@@ -265,7 +270,7 @@ impl<'a> SignView for View<'a> {
 
         let secret_key = {
             // build an Ed25519 signing key so that we can derive the verifying key
-            let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice()[..SECRET_KEY_LENGTH]
+            let bytes: [u8; SECRET_KEY_LENGTH] = prefix(secret_bytes.as_slice(), SECRET_KEY_LENGTH)
                 .try_into()
                 .map_err(|_| {
                     ConversionsError::SecretKeyFailure("failed to get secret key bytes".to_string())
@@ -279,7 +284,7 @@ impl<'a> SignView for View<'a> {
             .try_sign(msg)
             .map_err(|e| SignError::SigningFailed(e.to_string()))?;
 
-        let mut ms = ms::Builder::new(Codec::EddsaMsig).with_signature_bytes(&signature.to_bytes());
+        let mut ms = ms::Builder::new(SIG_CODEC).with_signature_bytes(&signature.to_bytes());
         if combined {
             ms = ms.with_message_bytes(&msg);
         }
@@ -290,6 +295,7 @@ impl<'a> SignView for View<'a> {
 impl<'a> VerifyView for View<'a> {
     /// try to verify a Multisig using the Multikey
     fn verify(&self, multisig: &Multisig, msg: Option<&[u8]>) -> Result<(), Error> {
+        check_signature_codec(multisig, SIG_CODEC)?;
         let pubmk = public_form(self.mk)?;
 
         // get the secret key bytes
@@ -300,11 +306,11 @@ impl<'a> VerifyView for View<'a> {
         };
 
         // build an Ed25519 verifying key so that we can derive the verifying key
-        let bytes: [u8; PUBLIC_KEY_LENGTH] = key_bytes.as_slice()[..PUBLIC_KEY_LENGTH]
+        let bytes: [u8; PUBLIC_KEY_LENGTH] = prefix(key_bytes.as_slice(), PUBLIC_KEY_LENGTH)
             .try_into()
             .map_err(|_| {
-            ConversionsError::PublicKeyFailure("failed to get public key bytes".to_string())
-        })?;
+                ConversionsError::PublicKeyFailure("failed to get public key bytes".to_string())
+            })?;
 
         // create the verifying key
         let verifying_key = VerifyingKey::from_bytes(&bytes)
@@ -332,5 +338,55 @@ impl<'a> VerifyView for View<'a> {
             .map_err(|e| VerifyError::BadSignature(e.to_string()))?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ViewBuilder;
+
+    /// key bytes shorter than an Ed25519 key are an error, not a panic
+    #[test]
+    fn test_short_key_bytes_are_errors() {
+        let short = |codec| {
+            Builder::new(codec)
+                .with_key_bytes(&[1u8; 5])
+                .try_build()
+                .unwrap()
+        };
+        let sk = short(Codec::Ed25519Priv);
+        let pk = short(Codec::Ed25519Pub);
+        let good = Builder::new_from_random_bytes(Codec::Ed25519Priv, &mut rand::rng())
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let sig = ViewBuilder::new(&good)
+            .sign()
+            .build()
+            .unwrap()
+            .sign(b"msg", false, None)
+            .unwrap();
+
+        let verify = ViewBuilder::new(&pk).verify().build().unwrap();
+        assert!(verify.verify(&sig, Some(b"msg")).is_err());
+        let conv = ViewBuilder::new(&pk).conv().build().unwrap();
+        assert!(conv.to_ssh_public_key().is_err());
+        let conv = ViewBuilder::new(&sk).conv().build().unwrap();
+        assert!(conv.to_public_key().is_err());
+        assert!(conv.to_ssh_private_key().is_err());
+        let sign = ViewBuilder::new(&sk).sign().build().unwrap();
+        assert!(sign.sign(b"msg", false, None).is_err());
+    }
+
+    /// a signature whose codec was rewritten to one this view's sign path
+    /// does not produce is rejected
+    #[test]
+    fn test_rejects_wrong_signature_codec() {
+        crate::views::signature_codec::test_util::assert_rejects_signature_codec(
+            Codec::Ed25519Priv,
+            None,
+            Codec::XeddsaMsig,
+        );
     }
 }

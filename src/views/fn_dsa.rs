@@ -4,6 +4,7 @@
 use crate::views::dispatch::{
     dispatch_attr_view, dispatch_data_view, dispatch_fingerprint_view, public_form,
 };
+use crate::views::signature_codec::check_signature_codec;
 use crate::{
     AttrId, AttrView, Builder, ConvView, DataView, Error, FingerprintView, Multikey, SignView,
     VerifyView,
@@ -23,6 +24,16 @@ use zeroize::Zeroizing;
 pub const ALGORITHM_NAME_512: &str = "fn-dsa-512@multikey";
 /// SSH algorithm name for FN-DSA-1024
 pub const ALGORITHM_NAME_1024: &str = "fn-dsa-1024@multikey";
+
+/// The Multisig codec `sign` produces, and `verify` accepts, for an FN-DSA
+/// key of degree `2^logn`.
+fn sig_codec(logn: u32) -> Codec {
+    if logn == FN_DSA_LOGN_512 {
+        Codec::FnDsa512Msig
+    } else {
+        Codec::FnDsa1024Msig
+    }
+}
 
 pub(crate) struct View<'a> {
     mk: &'a Multikey,
@@ -241,12 +252,7 @@ impl<'a> SignView for View<'a> {
             &mut sig,
         );
 
-        let msig_codec = if logn == FN_DSA_LOGN_512 {
-            Codec::FnDsa512Msig
-        } else {
-            Codec::FnDsa1024Msig
-        };
-        let mut ms = ms::Builder::new(msig_codec).with_signature_bytes(&sig);
+        let mut ms = ms::Builder::new(sig_codec(logn)).with_signature_bytes(&sig);
         if combined {
             ms = ms.with_message_bytes(&msg);
         }
@@ -266,16 +272,19 @@ impl<'a> VerifyView for View<'a> {
         let key = VerifyingKeyStandard::decode(key_bytes.as_slice()).ok_or(
             ConversionsError::PublicKeyFailure("invalid public key length".into()),
         )?;
+        // the degree the verifying key encodes; the decode above accepted
+        // only the 512 and 1024 key sizes
+        let logn = if key_bytes.len() == vrfy_key_size(FN_DSA_LOGN_512) {
+            FN_DSA_LOGN_512
+        } else {
+            FN_DSA_LOGN_1024
+        };
+        check_signature_codec(multisig, sig_codec(logn))?;
 
         let sv = ViewBuilder::new(multisig).data().build()?;
         let sig_bytes = sv.sig_bytes()?;
 
-        let expected_sig_len = if key_bytes.len() == vrfy_key_size(FN_DSA_LOGN_512) {
-            signature_size(FN_DSA_LOGN_512)
-        } else {
-            signature_size(FN_DSA_LOGN_1024)
-        };
-        if sig_bytes.len() != expected_sig_len {
+        if sig_bytes.len() != signature_size(logn) {
             return Err(VerifyError::BadSignature("invalid signature length".into()).into());
         }
 
@@ -292,5 +301,21 @@ impl<'a> VerifyView for View<'a> {
         } else {
             Err(VerifyError::BadSignature("invalid signature".into()).into())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// a signature whose codec was rewritten to one this view's sign path
+    /// does not produce is rejected
+    #[test]
+    fn test_rejects_wrong_signature_codec() {
+        crate::views::signature_codec::test_util::assert_rejects_signature_codec(
+            Codec::FnDsa512Priv,
+            None,
+            Codec::FnDsa1024Msig,
+        );
     }
 }

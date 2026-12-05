@@ -21,6 +21,24 @@ use multi_hash::Multihash;
 use multi_sig::Multisig;
 use zeroize::Zeroizing;
 
+/// The first `n` bytes of `bytes`, or an empty slice if it is shorter.
+///
+/// Key and signature bytes decoded from a Multikey or Multisig are untrusted,
+/// and slicing them with `[..n]` panics on short input. Every caller passes
+/// the result to a length-checked conversion (`try_into` or `from_slice`), so
+/// short input becomes an error instead of a panic.
+#[cfg(any(
+    feature = "bls12-381",
+    feature = "curve25519",
+    feature = "p256",
+    feature = "p384",
+    feature = "p521",
+    feature = "secp256k1"
+))]
+pub(crate) fn prefix(bytes: &[u8], n: usize) -> &[u8] {
+    bytes.get(..n).unwrap_or_default()
+}
+
 // algorithms implement different sets of view
 #[cfg(feature = "bcrypt")]
 pub(crate) mod bcrypt;
@@ -75,6 +93,22 @@ pub(crate) mod nist_p;
 pub(crate) mod rsa;
 #[cfg(feature = "secp256k1")]
 pub(crate) mod secp256k1;
+#[cfg(any(
+    feature = "bls12-381",
+    feature = "curve25519",
+    feature = "fn-dsa",
+    feature = "lamport",
+    feature = "mayo",
+    feature = "ml-dsa",
+    feature = "p256",
+    feature = "p384",
+    feature = "p521",
+    feature = "rsa",
+    feature = "secp256k1",
+    feature = "slh-dsa",
+    feature = "xmss"
+))]
+pub(crate) mod signature_codec;
 #[cfg(feature = "slh-dsa")]
 pub(crate) mod slh_dsa;
 #[cfg(feature = "sntrup")]
@@ -365,4 +399,15 @@ pub trait MerkleStateView {
     fn next_index(&self) -> Result<usize, Error>;
     /// Number of unused leaves (secret keys only).
     fn remaining_signatures(&self) -> Result<usize, Error>;
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(feature = "curve25519")]
+    #[test]
+    fn test_prefix() {
+        assert_eq!(super::prefix(&[1, 2, 3], 2), &[1, 2]);
+        assert_eq!(super::prefix(&[1, 2, 3], 3), &[1, 2, 3]);
+        assert_eq!(super::prefix(&[1, 2], 3), [0u8; 0]);
+    }
 }

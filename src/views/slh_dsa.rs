@@ -5,6 +5,7 @@ use crate::views::dispatch::{
     dispatch_attr_view, dispatch_conv_view, dispatch_data_view, dispatch_fingerprint_view,
     public_form,
 };
+use crate::views::signature_codec::check_signature_codec;
 use crate::{
     AttrId, AttrView, Builder, ConvView, DataView, Error, FingerprintView, Multikey, SignView,
     VerifyView,
@@ -93,6 +94,26 @@ fn is_slh_dsa_pub(codec: Codec) -> bool {
             | Codec::SlhDsaShake256FPub
             | Codec::SlhDsaShake256SPub
     )
+}
+
+/// The Multisig codec `sign` produces, and `verify` accepts, for an SLH-DSA
+/// key codec.
+fn sig_codec(codec: Codec) -> Result<Codec, Error> {
+    match codec {
+        Codec::SlhDsaSha2128FPriv | Codec::SlhDsaSha2128FPub => Ok(Codec::SlhDsaSha2128FMsig),
+        Codec::SlhDsaSha2128SPriv | Codec::SlhDsaSha2128SPub => Ok(Codec::SlhDsaSha2128SMsig),
+        Codec::SlhDsaSha2192FPriv | Codec::SlhDsaSha2192FPub => Ok(Codec::SlhDsaSha2192FMsig),
+        Codec::SlhDsaSha2192SPriv | Codec::SlhDsaSha2192SPub => Ok(Codec::SlhDsaSha2192SMsig),
+        Codec::SlhDsaSha2256FPriv | Codec::SlhDsaSha2256FPub => Ok(Codec::SlhDsaSha2256FMsig),
+        Codec::SlhDsaSha2256SPriv | Codec::SlhDsaSha2256SPub => Ok(Codec::SlhDsaSha2256SMsig),
+        Codec::SlhDsaShake128FPriv | Codec::SlhDsaShake128FPub => Ok(Codec::SlhDsaShake128FMsig),
+        Codec::SlhDsaShake128SPriv | Codec::SlhDsaShake128SPub => Ok(Codec::SlhDsaShake128SMsig),
+        Codec::SlhDsaShake192FPriv | Codec::SlhDsaShake192FPub => Ok(Codec::SlhDsaShake192FMsig),
+        Codec::SlhDsaShake192SPriv | Codec::SlhDsaShake192SPub => Ok(Codec::SlhDsaShake192SMsig),
+        Codec::SlhDsaShake256FPriv | Codec::SlhDsaShake256FPub => Ok(Codec::SlhDsaShake256FMsig),
+        Codec::SlhDsaShake256SPriv | Codec::SlhDsaShake256SPub => Ok(Codec::SlhDsaShake256SMsig),
+        _ => Err(ConversionsError::UnsupportedCodec(codec).into()),
+    }
 }
 
 pub(crate) struct View<'a> {
@@ -403,90 +424,90 @@ impl<'a> SignView for View<'a> {
             let kd = dispatch_data_view(self.mk)?;
             kd.secret_bytes()?
         };
-        let (signature, codec) = match self.mk.codec {
+        let signature = match self.mk.codec {
             Codec::SlhDsaSha2128FPriv => {
                 let signing_key = SigningKey::<Sha2_128f>::try_from(secret_bytes.as_slice())
                     .map_err(|_| {
                         ConversionsError::SecretKeyFailure("invalid secret key length".into())
                     })?;
-                (signing_key.sign(msg).to_vec(), Codec::SlhDsaSha2128FMsig)
+                signing_key.sign(msg).to_vec()
             }
             Codec::SlhDsaSha2128SPriv => {
                 let signing_key = SigningKey::<Sha2_128s>::try_from(secret_bytes.as_slice())
                     .map_err(|_| {
                         ConversionsError::SecretKeyFailure("invalid secret key length".into())
                     })?;
-                (signing_key.sign(msg).to_vec(), Codec::SlhDsaSha2128SMsig)
+                signing_key.sign(msg).to_vec()
             }
             Codec::SlhDsaSha2192FPriv => {
                 let signing_key = SigningKey::<Sha2_192f>::try_from(secret_bytes.as_slice())
                     .map_err(|_| {
                         ConversionsError::SecretKeyFailure("invalid secret key length".into())
                     })?;
-                (signing_key.sign(msg).to_vec(), Codec::SlhDsaSha2192FMsig)
+                signing_key.sign(msg).to_vec()
             }
             Codec::SlhDsaSha2192SPriv => {
                 let signing_key = SigningKey::<Sha2_192s>::try_from(secret_bytes.as_slice())
                     .map_err(|_| {
                         ConversionsError::SecretKeyFailure("invalid secret key length".into())
                     })?;
-                (signing_key.sign(msg).to_vec(), Codec::SlhDsaSha2192SMsig)
+                signing_key.sign(msg).to_vec()
             }
             Codec::SlhDsaSha2256FPriv => {
                 let signing_key = SigningKey::<Sha2_256f>::try_from(secret_bytes.as_slice())
                     .map_err(|_| {
                         ConversionsError::SecretKeyFailure("invalid secret key length".into())
                     })?;
-                (signing_key.sign(msg).to_vec(), Codec::SlhDsaSha2256FMsig)
+                signing_key.sign(msg).to_vec()
             }
             Codec::SlhDsaSha2256SPriv => {
                 let signing_key = SigningKey::<Sha2_256s>::try_from(secret_bytes.as_slice())
                     .map_err(|_| {
                         ConversionsError::SecretKeyFailure("invalid secret key length".into())
                     })?;
-                (signing_key.sign(msg).to_vec(), Codec::SlhDsaSha2256SMsig)
+                signing_key.sign(msg).to_vec()
             }
             Codec::SlhDsaShake128FPriv => {
                 let signing_key = SigningKey::<Shake128f>::try_from(secret_bytes.as_slice())
                     .map_err(|_| {
                         ConversionsError::SecretKeyFailure("invalid secret key length".into())
                     })?;
-                (signing_key.sign(msg).to_vec(), Codec::SlhDsaShake128FMsig)
+                signing_key.sign(msg).to_vec()
             }
             Codec::SlhDsaShake128SPriv => {
                 let signing_key = SigningKey::<Shake128s>::try_from(secret_bytes.as_slice())
                     .map_err(|_| {
                         ConversionsError::SecretKeyFailure("invalid secret key length".into())
                     })?;
-                (signing_key.sign(msg).to_vec(), Codec::SlhDsaShake128SMsig)
+                signing_key.sign(msg).to_vec()
             }
             Codec::SlhDsaShake192FPriv => {
                 let signing_key = SigningKey::<Shake192f>::try_from(secret_bytes.as_slice())
                     .map_err(|_| {
                         ConversionsError::SecretKeyFailure("invalid secret key length".into())
                     })?;
-                (signing_key.sign(msg).to_vec(), Codec::SlhDsaShake192FMsig)
+                signing_key.sign(msg).to_vec()
             }
             Codec::SlhDsaShake192SPriv => {
                 let signing_key = SigningKey::<Shake192s>::try_from(secret_bytes.as_slice())
                     .map_err(|_| {
                         ConversionsError::SecretKeyFailure("invalid secret key length".into())
                     })?;
-                (signing_key.sign(msg).to_vec(), Codec::SlhDsaShake192SMsig)
+                signing_key.sign(msg).to_vec()
             }
             Codec::SlhDsaShake256FPriv => {
                 let signing_key = SigningKey::<Shake256f>::try_from(secret_bytes.as_slice())
                     .map_err(|_| {
                         ConversionsError::SecretKeyFailure("invalid secret key length".into())
                     })?;
-                (signing_key.sign(msg).to_vec(), Codec::SlhDsaShake256FMsig)
+                signing_key.sign(msg).to_vec()
             }
             Codec::SlhDsaShake256SPriv => {
                 let signing_key = SigningKey::<Shake256s>::try_from(secret_bytes.as_slice())
                     .map_err(|_| {
                         ConversionsError::SecretKeyFailure("invalid secret key length".into())
                     })?;
-                (signing_key.sign(msg).to_vec(), Codec::SlhDsaShake256SMsig)
+                signing_key.sign(msg).to_vec()
             }
             _ => {
                 return Err(
@@ -494,7 +515,7 @@ impl<'a> SignView for View<'a> {
                 );
             }
         };
-        let mut ms = ms::Builder::new(codec).with_signature_bytes(&signature);
+        let mut ms = ms::Builder::new(sig_codec(self.mk.codec)?).with_signature_bytes(&signature);
         if combined {
             ms = ms.with_message_bytes(&msg);
         }
@@ -504,6 +525,7 @@ impl<'a> SignView for View<'a> {
 
 impl<'a> VerifyView for View<'a> {
     fn verify(&self, sig: &multi_sig::Multisig, msg: Option<&[u8]>) -> Result<(), Error> {
+        check_signature_codec(sig, sig_codec(self.mk.codec)?)?;
         let msg_bytes = if let Some(m) = msg {
             m
         } else if !sig.message.is_empty() {
@@ -655,5 +677,21 @@ impl<'a> VerifyView for View<'a> {
             }
             _ => Err(ConversionsError::PublicKeyFailure("invalid public key length".into()).into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// a signature whose codec was rewritten to one this view's sign path
+    /// does not produce is rejected
+    #[test]
+    fn test_rejects_wrong_signature_codec() {
+        crate::views::signature_codec::test_util::assert_rejects_signature_codec(
+            Codec::SlhDsaSha2128FPriv,
+            None,
+            Codec::SlhDsaSha2128SMsig,
+        );
     }
 }

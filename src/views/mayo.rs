@@ -4,6 +4,7 @@
 use crate::views::dispatch::{
     dispatch_attr_view, dispatch_conv_view, dispatch_data_view, public_form,
 };
+use crate::views::signature_codec::check_signature_codec;
 use crate::{
     AttrId, AttrView, Builder, ConvView, DataView, Error, FingerprintView, Multikey, SignView,
     VerifyView,
@@ -53,6 +54,18 @@ const MAYO_1_SIGNATURE_LENGTH: usize = 454;
 const MAYO_2_SIGNATURE_LENGTH: usize = 216;
 const MAYO_3_SIGNATURE_LENGTH: usize = 681;
 const MAYO_5_SIGNATURE_LENGTH: usize = 964;
+
+/// The Multisig codec `sign` produces, and `verify` accepts, for a MAYO
+/// key codec.
+fn sig_codec(codec: Codec) -> Result<Codec, Error> {
+    match codec {
+        Codec::Mayo1Priv | Codec::Mayo1Pub => Ok(Codec::Mayo1Msig),
+        Codec::Mayo2Priv | Codec::Mayo2Pub => Ok(Codec::Mayo2Msig),
+        Codec::Mayo3Priv | Codec::Mayo3Pub => Ok(Codec::Mayo3Msig),
+        Codec::Mayo5Priv | Codec::Mayo5Pub => Ok(Codec::Mayo5Msig),
+        _ => Err(ConversionsError::UnsupportedCodec(codec).into()),
+    }
+}
 
 pub(crate) struct View<'a> {
     mk: &'a Multikey,
@@ -270,7 +283,7 @@ impl<'a> SignView for View<'a> {
             let kd = dispatch_data_view(self.mk)?;
             kd.secret_bytes()?
         };
-        let (signature, codec) = match (self.mk.codec, secret_bytes.len()) {
+        let signature = match (self.mk.codec, secret_bytes.len()) {
             (Codec::Mayo1Priv, MAYO_SEED_LENGTH) => {
                 let kp = KeyPair::<Mayo1>::from_seed(secret_bytes.as_slice()).map_err(|e| {
                     ConversionsError::SecretKeyFailure(format!("MAYO-1 seed error: {}", e))
@@ -279,7 +292,7 @@ impl<'a> SignView for View<'a> {
                     .signing_key()
                     .try_sign(msg)
                     .map_err(|e| SignError::SigningFailed(e.to_string()))?;
-                (sig.as_ref().to_vec(), Codec::Mayo1Msig)
+                sig.as_ref().to_vec()
             }
             (Codec::Mayo2Priv, MAYO_SEED_LENGTH) => {
                 let kp = KeyPair::<Mayo2>::from_seed(secret_bytes.as_slice()).map_err(|e| {
@@ -289,7 +302,7 @@ impl<'a> SignView for View<'a> {
                     .signing_key()
                     .try_sign(msg)
                     .map_err(|e| SignError::SigningFailed(e.to_string()))?;
-                (sig.as_ref().to_vec(), Codec::Mayo2Msig)
+                sig.as_ref().to_vec()
             }
             (Codec::Mayo3Priv, MAYO_3_SEED_LENGTH) => {
                 let kp = KeyPair::<Mayo3>::from_seed(secret_bytes.as_slice()).map_err(|e| {
@@ -299,7 +312,7 @@ impl<'a> SignView for View<'a> {
                     .signing_key()
                     .try_sign(msg)
                     .map_err(|e| SignError::SigningFailed(e.to_string()))?;
-                (sig.as_ref().to_vec(), Codec::Mayo3Msig)
+                sig.as_ref().to_vec()
             }
             (Codec::Mayo5Priv, MAYO_5_SEED_LENGTH) => {
                 let kp = KeyPair::<Mayo5>::from_seed(secret_bytes.as_slice()).map_err(|e| {
@@ -309,7 +322,7 @@ impl<'a> SignView for View<'a> {
                     .signing_key()
                     .try_sign(msg)
                     .map_err(|e| SignError::SigningFailed(e.to_string()))?;
-                (sig.as_ref().to_vec(), Codec::Mayo5Msig)
+                sig.as_ref().to_vec()
             }
             _ => {
                 return Err(ConversionsError::SecretKeyFailure(
@@ -319,7 +332,7 @@ impl<'a> SignView for View<'a> {
             }
         };
 
-        let mut ms = ms::Builder::new(codec).with_signature_bytes(&signature);
+        let mut ms = ms::Builder::new(sig_codec(self.mk.codec)?).with_signature_bytes(&signature);
         if combined {
             ms = ms.with_message_bytes(&msg);
         }
@@ -330,6 +343,8 @@ impl<'a> SignView for View<'a> {
 impl<'a> VerifyView for View<'a> {
     fn verify(&self, sig: &multi_sig::Multisig, msg: Option<&[u8]>) -> Result<(), Error> {
         use signature::Verifier;
+
+        check_signature_codec(sig, sig_codec(self.mk.codec)?)?;
 
         let msg_bytes = if let Some(m) = msg {
             m
@@ -450,5 +465,16 @@ mod tests {
     #[test]
     fn test_mayo5_sign_verify_roundtrip() {
         sign_verify_roundtrip(Codec::Mayo5Priv);
+    }
+
+    /// a signature whose codec was rewritten to one this view's sign path
+    /// does not produce is rejected
+    #[test]
+    fn test_rejects_wrong_signature_codec() {
+        crate::views::signature_codec::test_util::assert_rejects_signature_codec(
+            Codec::Mayo1Priv,
+            None,
+            Codec::Mayo2Msig,
+        );
     }
 }

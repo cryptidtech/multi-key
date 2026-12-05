@@ -115,6 +115,16 @@ impl<'de> Deserialize<'de> for AttrId {
                 AttrId::try_from(c).map_err(E::custom)
             }
 
+            // formats that widen integers (e.g. serde's value deserializers)
+            // hand the code back as a `u64`; serde's default `visit_u16` and
+            // `visit_u32` forward here
+            fn visit_u64<E>(self, c: u64) -> Result<Self::Value, E>
+            where
+                E: Error,
+            {
+                self.visit_u8(u8::try_from(c).map_err(E::custom)?)
+            }
+
             // serde's default `visit_borrowed_str` and `visit_string`
             // forward here
             fn visit_str<E>(self, s: &str) -> Result<Self::Value, E>
@@ -125,7 +135,13 @@ impl<'de> Deserialize<'de> for AttrId {
             }
         }
 
-        deserializer.deserialize_any(AttrVisitor)
+        // non-self-describing formats such as postcard do not support
+        // `deserialize_any`, so ask for the type the serializer wrote
+        if deserializer.is_human_readable() {
+            deserializer.deserialize_str(AttrVisitor)
+        } else {
+            deserializer.deserialize_u8(AttrVisitor)
+        }
     }
 }
 
