@@ -15,11 +15,55 @@
 //! a fluent kind selector plus optional local-codec factories for custom
 //! protocol keys. The marker and threshold metadata helpers are also public:
 //! `threshold_marker` (with the `threshold` feature) and [`threshold_meta`].
-use crate::{Error, Multikey};
+use crate::{AttrId, Error, Multikey};
 use multi_codec::Codec;
 use multi_hash::Multihash;
 use multi_sig::Multisig;
+use multi_trait::TryDecodeFrom;
+use multi_util::Varuint;
 use zeroize::Zeroizing;
+
+/// Whether `mk` is encrypted: it carries an [`AttrId::KeyIsEncrypted`]
+/// attribute that decodes to `true`.
+///
+/// Every [`AttrView::is_encrypted`] reads this one function, so no view can
+/// report an encrypted key as plaintext and hand its ciphertext out as key
+/// material.
+pub(crate) fn is_encrypted(mk: &Multikey) -> bool {
+    mk.attributes
+        .get(&AttrId::KeyIsEncrypted)
+        .and_then(|v| Varuint::<bool>::try_decode_from(v.as_slice()).ok())
+        .is_some_and(|(b, _)| b.to_inner())
+}
+
+/// Refuse an encrypted key: its key data is ciphertext, never key material.
+#[cfg(any(
+    feature = "bls12-381",
+    feature = "chacha20",
+    feature = "curve25519",
+    feature = "deprecated",
+    feature = "fn-dsa",
+    feature = "frodokem",
+    feature = "lamport",
+    feature = "mayo",
+    feature = "ml-dsa",
+    feature = "ml-kem",
+    feature = "p256",
+    feature = "p384",
+    feature = "p521",
+    feature = "rsa",
+    feature = "secp256k1",
+    feature = "slh-dsa",
+    feature = "sntrup",
+    feature = "xmss"
+))]
+pub(crate) fn ensure_unencrypted(mk: &Multikey) -> Result<(), Error> {
+    if is_encrypted(mk) {
+        Err(crate::error::AttributesError::EncryptedKey.into())
+    } else {
+        Ok(())
+    }
+}
 
 // algorithms implement different sets of view
 #[cfg(feature = "bcrypt")]
