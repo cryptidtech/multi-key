@@ -5,7 +5,7 @@
 
 # Multi-Key
 
-A Rust implementation of the [multiformats][MULTIFORMATS] [multikey specification][MULTIKEY] and [nonce specification][NONCE]. The published crate is **`multi-key`**. Depend on it as `multi-key = "4"` in `Cargo.toml`. Import it as `multi_key` in Rust, for example `use multi_key::Builder;`.
+A Rust implementation of the [multiformats][MULTIFORMATS] [multikey specification][MULTIKEY] and [nonce specification][NONCE]. The published crate is **`multi-key`**. Depend on it as `multi-key = "4.0"` in `Cargo.toml`. Import it as `multi_key` in Rust, for example `use multi_key::Builder;`.
 
 ## Current Status
 
@@ -460,7 +460,7 @@ Individual KEM views may restrict the allowed AEAD codec. For example, X25519-ML
 
 The `serde` feature needs exactly one wire form: a build carries the `multiformats` form, the `vbare` form, or neither. `serde` with both or neither of the two form features fails to compile.
 
-To use serde over the sealed VBARE form, turn off the defaults and carry the `vbare` form with the key features you use:
+To use serde over the sealed VBARE form, turn off the defaults of multi-key and of the family crates — multi-codec, multi-util, multi-hash, multi-sig, and multi-base — in every dependency, because a family crate that carries its defaults reunifies the `multiformats` form and the `serde` build fails to compile. Then carry the `vbare` form with the key features you use:
 
 ```toml
 [dependencies]
@@ -540,7 +540,7 @@ Each algorithm and curve is its own feature, so you compile in only the key type
 - The `Partial` and `FullConfidential` disclosure modes and `encrypt_threshold_meta`, `decrypt_threshold_meta`, and `generate_meta_key` need the `chacha20` feature.
 - `ThresholdDisclosure::FullConfidentialial` is now `FullConfidential` (multi-sig 2.0). The wire value is unchanged.
 - Encode by reference with `Vec::<u8>::from(&mk)` to avoid cloning the key, including its secret bytes. The owned `From<Multikey>` still works.
-- `FingerprintView` hashes through multi-hash 3.0, which compiles in only the hash families you enable. Add the families you fingerprint with to your own `multi-hash` dependency, e.g. `multi-hash = { version = "5.0", features = ["sha3"] }`; a disabled family returns `UnsupportedHash`.
+- `FingerprintView` hashes through multi-hash 5, which compiles in only the hash families you enable. Add the families you fingerprint with to your own `multi-hash` dependency, e.g. `multi-hash = { version = "5.0", features = ["sha3"] }`; a disabled family returns `UnsupportedHash`.
 - `AttrId` parses from its name with `FromStr`, e.g. `"key-data".parse::<AttrId>()`.
 - The deprecated `Views` trait is gone. Replace `mk.sign_view()` with `ViewBuilder::new(&mk).sign().build()`, and likewise for the other view kinds; `cipher` and `kdf` take the second key, e.g. `.cipher(&key)`.
 

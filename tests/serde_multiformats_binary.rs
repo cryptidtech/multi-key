@@ -212,3 +212,65 @@ fn test_key_split_share_payload_compact() {
     let wire: &'static [u8] = Box::leak(wire.into_boxed_slice());
     assert_de_tokens(&owned.compact(), &[Token::BorrowedBytes(wire)]);
 }
+
+/// the share dual attribute of a key-split share carries the payload wrapper
+/// of the multiformats form on the wire, and its body reads back
+#[cfg(all(feature = "threshold", feature = "p256"))]
+#[test]
+fn test_share_dual_attribute_compact() {
+    use multi_key::keysplit::{self, DualPayload, set_share_dual, share_dual};
+
+    let bytes =
+        hex::decode("29a4592b7c28bfa6bd6a1d4ce1b2a4b0d1d1b8e9f0a1c2d3e4f5061728390ab1").unwrap();
+    let sk = Builder::new(Codec::P256Priv)
+        .with_comment("split key")
+        .with_key_bytes(&bytes)
+        .try_build()
+        .unwrap();
+
+    let shares = keysplit::split(&sk, 2, 3, rand::rng()).unwrap();
+    let mut share = shares.first().unwrap().clone();
+
+    let dual = DualPayload {
+        identifier: vec![0x01, 0x02],
+        value: Zeroizing::new(vec![0x01, 0x03]),
+        verifiers: Vec::new(),
+    };
+    set_share_dual(&mut share, &dual);
+    assert_eq!(
+        share_dual(&share).unwrap().as_ref(),
+        Some(&dual),
+        "the attribute reads back from the key"
+    );
+
+    // the attribute in memory is the plain body of the dual payload
+    let body = share.attributes.get(&AttrId::ShareDual).unwrap().to_vec();
+    assert_eq!(
+        body,
+        vec![0x02, 0x01, 0x02, 0x02, 0x01, 0x03, 0x00],
+        "the attribute is the bare dual payload body"
+    );
+
+    let wire = Vec::<u8>::from(&share);
+    // the wrapped form on the wire: the sigil varuint of the dual payload,
+    // the size of the body, then the body
+    let wrap = hex::decode("b780c1060702010202010300").unwrap();
+    assert!(
+        wire.windows(wrap.len()).any(|w| w == wrap.as_slice()),
+        "the share dual attribute carries the multiformats payload wrapper"
+    );
+
+    let decoded = Multikey::try_from(wire.as_slice()).unwrap();
+    assert_eq!(
+        decoded.attributes.get(&AttrId::ShareDual),
+        Some(&Zeroizing::new(body)),
+        "the payload wrapper opens to its body"
+    );
+
+    // the wrapped bytes ride the binary serde form unchanged (the
+    // byte tokens of serde_test borrow the bytes for `'static`, so the
+    // generated wire leaks for the length of the test)
+    let owned = share.clone();
+    let wire: &'static [u8] = Box::leak(wire.into_boxed_slice());
+    assert_de_tokens(&owned.compact(), &[Token::BorrowedBytes(wire)]);
+}

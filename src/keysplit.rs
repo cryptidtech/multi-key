@@ -39,7 +39,8 @@ fn err<E: core::fmt::Display>(e: E) -> Error {
 ///
 /// On the wire the tag is the BARE `uint` of the `keysplit_scheme` schema:
 /// the code of the scheme as a varuint. The standalone sealed form of the
-/// tag is `Scheme`'s `VbareValue` impl (the `vbare` feature).
+/// tag is `Scheme`'s `VbareValue` impl (the `vbare` feature), and with the
+/// `multiformats` form the standalone wrap is [`scheme_multiformats`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scheme {
     /// Feldman VSS over the scalar field of the key curve: verifiable, with
@@ -80,7 +81,43 @@ impl TryFrom<u64> for Scheme {
     }
 }
 
+/// The body of a share scheme: the code of the scheme as one BARE `uint`
+/// varuint
+///
+/// The body is the BARE `uint` of the `keysplit_scheme` schema: in a build
+/// with `vbare` and without `multiformats` the sealed form is the one wire
+/// form, and the standalone body codec is absent with it.
+#[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+pub(crate) fn scheme_body(scheme: Scheme) -> Vec<u8> {
+    let mut v = Vec::new();
+    u64::from(scheme).encode_into_buffer(&mut v);
+    v
+}
+
+/// The share scheme of one scheme body
+///
+/// # Errors
+///
+/// Returns [`Error::KeySplit`] when the varuint does not decode, trails
+/// bytes, or names an unknown code.
+#[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+pub(crate) fn scheme_from_body(bytes: &[u8]) -> Result<Scheme, Error> {
+    let (code, rest) = u64::try_decode_from(bytes).map_err(err)?;
+    if !rest.is_empty() {
+        return Err(err(format!(
+            "the scheme body carries {} trailing bytes",
+            rest.len()
+        )));
+    }
+    Scheme::try_from(code)
+}
+
 /// The Feldman scalar share carried alongside an Ed25519/X25519 gf256 seed share.
+///
+/// The body of the value is the BARE framing of the `keysplit_dual_payload`
+/// schema: the standalone sealed form is `DualPayload`'s `VbareValue` impl
+/// (the `vbare` feature), and with the `multiformats` form the standalone
+/// wrap is [`dual_payload_multiformats`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DualPayload {
     /// the share identifier of the Feldman share, as the big-endian scalar
@@ -157,6 +194,92 @@ pub(crate) fn dual_payload_from_body(bytes: &[u8]) -> Result<DualPayload, Error>
         value: Zeroizing::new(value.to_inner()),
         verifiers,
     })
+}
+
+/// The multiformats form of a share scheme: the `keysplit_scheme` sigil, the
+/// size of the body, and the body
+///
+/// The body is the BARE `uint` of the `keysplit_scheme` schema: the same
+/// bytes the sealed message carries, so the two wire forms of the value
+/// differ only in their wrapper. In a build with `vbare` and without
+/// `multiformats` the sealed form is the one wire form, and the wrap is
+/// absent with it.
+#[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+pub fn scheme_multiformats(scheme: Scheme) -> Vec<u8> {
+    crate::payload::wrap_multiformats(crate::payload::KEYSPLIT_SCHEME_SIGIL, &scheme_body(scheme))
+}
+
+/// The share scheme of either standalone wire form: the multiformats wrap
+/// (the `keysplit_scheme` sigil, the size of the body, and the body) or the
+/// sealed message of the `keysplit_scheme` schema
+///
+/// # Errors
+///
+/// Returns [`Error::PayloadForm`] when the bytes carry neither wrapper,
+/// another sigil, a body size that truncates or trails bytes, or a body that
+/// does not decode as one scheme code.
+#[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+pub fn scheme_from_multiformats(bytes: &[u8]) -> Result<Scheme, Error> {
+    let body = crate::payload::unwrap_body(bytes, crate::payload::KEYSPLIT_SCHEME_SIGIL)?;
+    scheme_from_body(body)
+}
+
+/// The multiformats form of a dual payload: the `keysplit_dual_payload`
+/// sigil, the size of the body, and the body
+///
+/// The body is the BARE framing of the `keysplit_dual_payload` schema: the
+/// same bytes the sealed message carries, so the two wire forms of the value
+/// differ only in their wrapper. In a build with `vbare` and without
+/// `multiformats` the sealed form is the one wire form, and the wrap is
+/// absent with it.
+#[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+pub fn dual_payload_multiformats(payload: &DualPayload) -> Vec<u8> {
+    crate::payload::wrap_multiformats(
+        crate::payload::KEYSPLIT_DUAL_PAYLOAD_SIGIL,
+        &dual_payload_body(payload),
+    )
+}
+
+/// The dual payload of either standalone wire form: the multiformats wrap
+/// (the `keysplit_dual_payload` sigil, the size of the body, and the body)
+/// or the sealed message of the `keysplit_dual_payload` schema
+///
+/// # Errors
+///
+/// Returns [`Error::PayloadForm`] when the bytes carry neither wrapper,
+/// another sigil, a body size that truncates or trails bytes, or a body that
+/// does not decode, and [`Error::KeySplit`] when a field or the commitment
+/// list does not decode.
+#[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+pub fn dual_payload_from_multiformats(bytes: &[u8]) -> Result<DualPayload, Error> {
+    let body = crate::payload::unwrap_body(bytes, crate::payload::KEYSPLIT_DUAL_PAYLOAD_SIGIL)?;
+    dual_payload_from_body(body)
+}
+
+/// Stamps the Feldman dual of a seed share key: the BARE body of `dual` as
+/// the key's [`AttrId::ShareDual`] attribute
+///
+/// On the wire the attribute rides the payload attribute framing: the
+/// multiformats form carries the `keysplit_dual_payload` sigil, the size of
+/// the body, and the body, and the sealed form carries the sealed message of
+/// the `keysplit_dual_payload` schema.
+pub fn set_share_dual(mk: &mut Multikey, dual: &DualPayload) {
+    mk.attributes
+        .insert(AttrId::ShareDual, dual_payload_body(dual).into());
+}
+
+/// The Feldman dual of a seed share key, from its [`AttrId::ShareDual`]
+/// attribute
+///
+/// # Errors
+///
+/// Returns [`Error::KeySplit`] when the attribute carries a body that does
+/// not decode.
+pub fn share_dual(mk: &Multikey) -> Result<Option<DualPayload>, Error> {
+    let Some(attr) = mk.attributes.get(&AttrId::ShareDual) else {
+        return Ok(None);
+    };
+    dual_payload_from_body(attr).map(Some)
 }
 
 /// The share payload body: the varuints of the codec, threshold, limit, and

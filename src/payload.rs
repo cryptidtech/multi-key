@@ -10,7 +10,7 @@
 //! | [`ThresholdParticipant`] | a participant record | `0xd04034` |
 //! | the marker participant registry | the `ThresholdParticipants` attribute | `0xd04035` |
 //! | the share [`Scheme`](crate::keysplit::Scheme) | a share payload field | `0xd04036` |
-//! | the Feldman dual payload | inside a seed-share payload | `0xd04037` |
+//! | the Feldman dual payload | the `ShareDual` attribute of a seed-share key, or inside a seed-share payload | `0xd04037` |
 //! | the share payload | the `KeyData` attribute of a `KeySplitShare` key | `0xd04038` |
 //! | [`ThresholdData`](crate::views::bls12381::ThresholdData) | the `ThresholdData` attribute | `0xd04039` |
 //!
@@ -43,17 +43,31 @@
 //! `0xd04039`: `0xd04034` a threshold participant, `0xd04035` the marker
 //! participant registry, `0xd04036` a share scheme, `0xd04037` a key-split
 //! dual payload, `0xd04038` the key-split share payload, and `0xd04039`
-//! the BLS share collection. Only the three that ride a `Multikey`
-//! attribute have their constants below: the other three carry their
-//! single values inside the share payload body and the marker registry, so
-//! no attribute ever wraps them.
+//! the BLS share collection. Every sigil of the block carries its constant
+//! below, and every payload value carries both forms of its envelope: the
+//! sealed standalone form through `seal` and `open`, and the multiformats
+//! standalone form through the wrap and unwrap of the value's module
+//! (`keysplit::scheme_multiformats` and
+//! `keysplit::dual_payload_multiformats`,
+//! `views::threshold_marker::participant_multiformats`, each with the
+//! `*_from_multiformats` decoder that reads either wrapper). Four of the
+//! payloads carry a `Multikey` attribute wrapped: the registry carries
+//! `AttrId::ThresholdParticipants`, the share payload carries the `KeyData`
+//! attribute of a `Codec::KeySplitShare` key, the BLS share collection
+//! carries `AttrId::ThresholdData`, and the dual payload carries the
+//! `ShareDual` attribute of a `Codec::KeySplitShare` key. The participant
+//! record and the scheme carry an attribute of their own in no build: the
+//! participant record rides the entries of the registry attribute body, and
+//! the scheme rides the scheme field of the share payload body, in the same
+//! bytes in either outer form.
 //!
-//! The three attribute payloads of this table are the marker registry, the
-//! `KeySplitShare` key data, and the BLS share collection. The registry
-//! bodies are hand-rolled in [`crate::views::threshold_marker`], the share
-//! payload bodies in [`crate::keysplit`], because their domain types live
-//! behind the `threshold` feature and the wrappers of this module run in
-//! every build: the sigil framing of an attribute needs no domain type.
+//! The attribute payloads of this table are the marker registry, the
+//! `KeySplitShare` key data, the BLS share collection, and the `ShareDual`
+//! dual payload. The registry bodies are hand-rolled in
+//! [`crate::views::threshold_marker`], the share payload and dual payload
+//! bodies in [`crate::keysplit`], because their domain types live behind
+//! the `threshold` feature and the wrappers of this module run in every
+//! build: the sigil framing of an attribute needs no domain type.
 
 use crate::{AttrId, Error};
 use multi_codec::Codec;
@@ -98,9 +112,27 @@ pub(crate) fn codec_split_body(bytes: &[u8]) -> Result<(Codec, &[u8]), Error> {
     Ok((codec, rest))
 }
 
+/// The sigil of a threshold marker participant payload, from the
+/// multi-codec table
+///
+/// In a build with `vbare` and without `multiformats` the sealed form is the
+/// one wire form, and the sigil of the multiformats form is absent with it.
+#[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+pub(crate) const THRESHOLD_PARTICIPANT_SIGIL: u64 = 0x00d0_4034;
+
 /// The sigil of the marker participant registry payload, from the
 /// multi-codec table
 pub(crate) const THRESHOLD_PARTICIPANTS_SIGIL: u64 = 0x00d0_4035;
+
+/// The sigil of the key-split scheme payload, from the multi-codec table
+///
+/// In a build with `vbare` and without `multiformats` the sealed form is the
+/// one wire form, and the sigil of the multiformats form is absent with it.
+#[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+pub(crate) const KEYSPLIT_SCHEME_SIGIL: u64 = 0x00d0_4036;
+
+/// The sigil of the key-split dual payload, from the multi-codec table
+pub(crate) const KEYSPLIT_DUAL_PAYLOAD_SIGIL: u64 = 0x00d0_4037;
 
 /// The sigil of the key-split share payload, from the multi-codec table
 pub(crate) const KEYSPLIT_SHARE_PAYLOAD_SIGIL: u64 = 0x00d0_4038;
@@ -120,11 +152,13 @@ pub(crate) const SEALED_HEADER: [u8; 2] = [0x01, 0x00];
 /// attribute that carries no payload value
 ///
 /// The `KeyData` attribute of a `Codec::KeySplitShare` key carries the
-/// share payload; on every other key codec the `KeyData` attribute carries
+/// share payload and its `ShareDual` attribute carries the dual payload of
+/// the seed share; on every other key codec the `KeyData` attribute carries
 /// the raw key bytes and rides no form.
 pub(crate) fn attr_sigil(codec: Codec, attr: AttrId) -> Option<u64> {
     match (codec, attr) {
         (Codec::KeySplitShare, AttrId::KeyData) => Some(KEYSPLIT_SHARE_PAYLOAD_SIGIL),
+        (Codec::KeySplitShare, AttrId::ShareDual) => Some(KEYSPLIT_DUAL_PAYLOAD_SIGIL),
         (_, AttrId::ThresholdData) => Some(THRESHOLD_DATA_SIGIL),
         (_, AttrId::ThresholdParticipants) => Some(THRESHOLD_PARTICIPANTS_SIGIL),
         _ => None,

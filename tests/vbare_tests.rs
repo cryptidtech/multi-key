@@ -505,6 +505,29 @@ fn test_dual_payload_seal_open() {
     assert_eq!(opened, dual, "the sealed dual reads back");
 }
 
+/// the sealed framing of the standalone dual payload rejects the broken
+/// messages
+#[cfg(feature = "threshold")]
+#[test]
+fn test_dual_payload_open_rejections() {
+    use multi_key::keysplit::DualPayload;
+
+    // a truncated header, a version the framing does not support, and a
+    // body with trailing bytes reject
+    assert!(
+        DualPayload::open(&[0x01]).is_err(),
+        "a truncated header rejects"
+    );
+    assert!(
+        DualPayload::open(&[0x00, 0x00]).is_err(),
+        "version 0 rejects"
+    );
+    assert!(
+        DualPayload::open(&[0x01, 0x00, 0xff]).is_err(),
+        "a body with trailing bytes rejects"
+    );
+}
+
 /// the sealed framing of the share map of the BLS threshold data schema
 #[cfg(feature = "bls12-381")]
 #[test]
