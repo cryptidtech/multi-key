@@ -225,3 +225,264 @@ fn test_wires_open_in_either_direction() {
         "the multiformats wire of a value does not open as a sealed message"
     );
 }
+
+/// the standalone multiformats and sealed forms of a share scheme carry the
+/// same body, and the readers of both forms round trip and reject
+#[cfg(feature = "threshold")]
+#[test]
+fn test_scheme_standards_both_forms() {
+    use multi_key::keysplit::{Scheme, scheme_from_multiformats, scheme_multiformats};
+
+    // the multiformats wrap: the keysplit_scheme sigil, the size of the
+    // body, and the code of the scheme
+    let feldman = scheme_multiformats(Scheme::Feldman);
+    assert_eq!(
+        hex::encode(&feldman),
+        "b680c1060100",
+        "the multiformats wrap is the keysplit_scheme sigil varuint b680c106, the body size, and the code varuint"
+    );
+    assert_eq!(
+        scheme_from_multiformats(&feldman).unwrap(),
+        Scheme::Feldman,
+        "the multiformats wrap reads back"
+    );
+
+    let gf256 = scheme_multiformats(Scheme::Gf256);
+    assert_eq!(
+        hex::encode(&gf256),
+        "b680c1060101",
+        "the gf256 wrap is the sigil varuint, the body size, and the code varuint 01"
+    );
+    assert_eq!(scheme_from_multiformats(&gf256).unwrap(), Scheme::Gf256);
+
+    // the sealed message of the same scheme carries the same body: the
+    // schema version header, then the code varuint
+    let sealed = <Scheme as VbareValue>::seal(&Scheme::Feldman);
+    assert_eq!(
+        hex::encode(&sealed),
+        "010000",
+        "the sealed scheme is the header and the same code varuint"
+    );
+    // the readers of the multiformats form open the sealed message: the
+    // wrapper is the only difference between the two forms
+    assert_eq!(
+        scheme_from_multiformats(&sealed).unwrap(),
+        Scheme::Feldman,
+        "the multiformats reader opens the sealed message"
+    );
+    assert_eq!(
+        &feldman[5..],
+        &sealed[2..],
+        "the bodies of the two forms are identical"
+    );
+
+    // a wrap that carries another sigil rejects, and so does a body with
+    // trailing bytes and a one-byte wrap
+    let participant = hex::decode("b480c10606020102020103").unwrap();
+    let wrong = scheme_from_multiformats(&participant).unwrap_err();
+    assert!(
+        wrong.to_string().contains("not the expected"),
+        "another sigil rejects: {wrong}"
+    );
+    let mut trailing = feldman;
+    trailing.push(0xff);
+    assert!(
+        scheme_from_multiformats(&trailing).is_err(),
+        "trailing bytes reject"
+    );
+    assert!(
+        scheme_from_multiformats(&[0x01]).is_err(),
+        "a one-byte wrap rejects"
+    );
+}
+
+/// the standalone multiformats and sealed forms of a participant record
+/// carry the same body, and the readers of both forms round trip
+#[cfg(feature = "threshold")]
+#[test]
+fn test_participant_standards_both_forms() {
+    use multi_key::views::threshold_marker::{
+        ThresholdParticipant, participant_from_multiformats, participant_multiformats,
+    };
+
+    let participant = ThresholdParticipant {
+        vlad: vec![0x01, 0x02],
+        public_share: vec![0x01, 0x03],
+    };
+
+    // the multiformats wrap: the threshold participant sigil, the size of
+    // the body, and the vlad and public share varbytes
+    let multiformats = participant_multiformats(&participant);
+    assert_eq!(
+        hex::encode(&multiformats),
+        "b480c10606020102020103",
+        "the multiformats wrap is the threshold participant sigil varuint b480c106, the body size, and the two varbytes"
+    );
+    assert_eq!(
+        participant_from_multiformats(&multiformats).unwrap(),
+        participant,
+        "the multiformats wrap reads back"
+    );
+
+    // the sealed message of the same record carries the same body
+    let sealed = <ThresholdParticipant as VbareValue>::seal(&participant);
+    assert_eq!(
+        hex::encode(&sealed),
+        "0100020102020103",
+        "the sealed record is the header and the same body"
+    );
+    assert_eq!(
+        participant_from_multiformats(&sealed).unwrap(),
+        participant,
+        "the multiformats reader opens the sealed message"
+    );
+    assert_eq!(
+        &multiformats[5..],
+        &sealed[2..],
+        "the bodies of the two forms are identical"
+    );
+
+    // trailing bytes and a one-byte wrap reject
+    let mut trailing = multiformats;
+    trailing.push(0xff);
+    assert!(
+        participant_from_multiformats(&trailing).is_err(),
+        "trailing bytes reject"
+    );
+    assert!(
+        participant_from_multiformats(&[0x01]).is_err(),
+        "a one-byte wrap rejects"
+    );
+}
+
+/// the standalone multiformats and sealed forms of a dual payload carry the
+/// same body, and the readers of both forms round trip and reject
+#[cfg(feature = "threshold")]
+#[test]
+fn test_dual_payload_standards_both_forms() {
+    use multi_key::keysplit::{
+        DualPayload, dual_payload_from_multiformats, dual_payload_multiformats,
+    };
+    use zeroize::Zeroizing;
+
+    let dual = DualPayload {
+        identifier: vec![0x01, 0x02],
+        value: Zeroizing::new(vec![0x01, 0x03]),
+        verifiers: Vec::new(),
+    };
+
+    // the multiformats wrap: the keysplit_dual_payload sigil, the size of
+    // the body, and the identifier, value, and verifier count
+    let multiformats = dual_payload_multiformats(&dual);
+    assert_eq!(
+        hex::encode(&multiformats),
+        "b780c1060702010202010300",
+        "the multiformats wrap is the dual payload sigil varuint b780c106, the body size, and the body"
+    );
+    assert_eq!(
+        dual_payload_from_multiformats(&multiformats).unwrap(),
+        dual,
+        "the multiformats wrap reads back"
+    );
+
+    // the sealed message of the same dual carries the same body
+    let sealed = <DualPayload as VbareValue>::seal(&dual);
+    assert_eq!(
+        hex::encode(&sealed),
+        "010002010202010300",
+        "the sealed dual is the header and the same body"
+    );
+    assert_eq!(
+        dual_payload_from_multiformats(&sealed).unwrap(),
+        dual,
+        "the multiformats reader opens the sealed message"
+    );
+    assert_eq!(
+        &multiformats[5..],
+        &sealed[2..],
+        "the bodies of the two forms are identical"
+    );
+
+    // a wrap that carries another sigil rejects, and so do trailing bytes
+    // and a one-byte wrap
+    let scheme = hex::decode("b680c1060100").unwrap();
+    let wrong = dual_payload_from_multiformats(&scheme).unwrap_err();
+    assert!(
+        wrong.to_string().contains("not the expected"),
+        "another sigil rejects: {wrong}"
+    );
+    let mut trailing = multiformats;
+    trailing.push(0xff);
+    assert!(
+        dual_payload_from_multiformats(&trailing).is_err(),
+        "trailing bytes reject"
+    );
+    assert!(
+        dual_payload_from_multiformats(&[0x01]).is_err(),
+        "a one-byte wrap rejects"
+    );
+}
+
+/// the `ShareDual` attribute of a seed share key carries the dual payload
+/// form in both outer wire forms, and the attribute readers read it back
+#[cfg(all(feature = "threshold", feature = "p256"))]
+#[test]
+fn test_share_dual_attribute_both_forms() {
+    use multi_key::keysplit::{DualPayload, set_share_dual, share_dual};
+    use zeroize::Zeroizing;
+
+    let mut share = split_key();
+    let dual = DualPayload {
+        identifier: vec![0x01, 0x02],
+        value: Zeroizing::new(vec![0x01, 0x03]),
+        verifiers: Vec::new(),
+    };
+    set_share_dual(&mut share, &dual);
+    assert_eq!(
+        share_dual(&share).unwrap().as_ref(),
+        Some(&dual),
+        "the attribute reads back from the key"
+    );
+
+    // the multiformats outer wire carries the multiformats payload form of
+    // the attribute: the keysplit_dual_payload sigil, the size of the body,
+    // and the body
+    let multiformats = Vec::<u8>::from(&share);
+    let wrap = hex::decode("b780c1060702010202010300").unwrap();
+    assert!(
+        multiformats
+            .windows(wrap.len())
+            .any(|w| w == wrap.as_slice()),
+        "the ShareDual attribute carries the multiformats payload wrapper"
+    );
+    let decoded = Multikey::try_from(multiformats.as_slice()).unwrap();
+    assert_eq!(
+        decoded.attributes.get(&AttrId::ShareDual),
+        Some(&Zeroizing::new(vec![
+            0x02, 0x01, 0x02, 0x02, 0x01, 0x03, 0x00
+        ])),
+        "the multiformats wrapper opens to the body"
+    );
+    assert_eq!(
+        share_dual(&decoded).unwrap().as_ref(),
+        Some(&dual),
+        "the decoded key reads back the dual payload"
+    );
+
+    // the sealed outer wire carries the sealed form of the attribute: the
+    // schema version header, then the same body
+    let sealed = share.seal();
+    let sealed_attr = hex::decode("010002010202010300").unwrap();
+    assert!(
+        sealed
+            .windows(sealed_attr.len())
+            .any(|w| w == sealed_attr.as_slice()),
+        "the ShareDual attribute carries the sealed wrapper"
+    );
+    let reopened = <Multikey as VbareValue>::open(&sealed).unwrap();
+    assert_eq!(
+        reopened.attributes.get(&AttrId::ShareDual),
+        decoded.attributes.get(&AttrId::ShareDual),
+        "the sealed wrapper opens to the same body"
+    );
+}

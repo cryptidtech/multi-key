@@ -59,10 +59,76 @@ pub(crate) fn participants_body(participants: &BTreeMap<Vec<u8>, ThresholdPartic
     participants.len().encode_into_buffer(&mut v);
     for (key, participant) in participants {
         encode_varbytes_into(&mut v, key);
-        encode_varbytes_into(&mut v, &participant.vlad);
-        encode_varbytes_into(&mut v, &participant.public_share);
+        v.extend_from_slice(&participant_body(participant));
     }
     v
+}
+
+/// The body of a participant record: the length-prefixed VLAD bytes and
+/// public key share bytes
+///
+/// The body is the BARE framing of the `threshold_participant` schema: the
+/// same bytes the sealed message carries, so the two wire forms of the value
+/// differ only in their wrapper. The standalone sealed form of the record is
+/// `ThresholdParticipant`'s `VbareValue` impl (the `vbare` feature).
+pub(crate) fn participant_body(participant: &ThresholdParticipant) -> Vec<u8> {
+    let mut v = Vec::new();
+    encode_varbytes_into(&mut v, &participant.vlad);
+    encode_varbytes_into(&mut v, &participant.public_share);
+    v
+}
+
+/// The participant record of one participant body
+///
+/// # Errors
+///
+/// Returns [`Error::PayloadForm`] when a field does not decode or the body
+/// carries trailing bytes.
+#[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+pub(crate) fn participant_from_body(bytes: &[u8]) -> Result<ThresholdParticipant, Error> {
+    let (vlad, ptr) = Varbytes::try_decode_from(bytes)?;
+    let (share, ptr) = Varbytes::try_decode_from(ptr)?;
+    if !ptr.is_empty() {
+        return Err(Error::PayloadForm(format!(
+            "the participant record body carries {} trailing bytes",
+            ptr.len()
+        )));
+    }
+    Ok(ThresholdParticipant {
+        vlad: vlad.to_inner(),
+        public_share: share.to_inner(),
+    })
+}
+
+/// The multiformats form of a participant record: the `threshold
+/// participant` sigil, the size of the body, and the body
+///
+/// The body is the BARE framing of the `threshold_participant` schema: the
+/// same bytes the sealed message carries, so the two wire forms of the value
+/// differ only in their wrapper. In a build with `vbare` and without
+/// `multiformats` the sealed form is the one wire form, and the wrap is
+/// absent with it.
+#[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+pub fn participant_multiformats(participant: &ThresholdParticipant) -> Vec<u8> {
+    crate::payload::wrap_multiformats(
+        crate::payload::THRESHOLD_PARTICIPANT_SIGIL,
+        &participant_body(participant),
+    )
+}
+
+/// The participant record of either standalone wire form: the multiformats
+/// wrap (the `threshold participant` sigil, the size of the body, and the
+/// body) or the sealed message of the `threshold_participant` schema
+///
+/// # Errors
+///
+/// Returns [`Error::PayloadForm`] when the bytes carry neither wrapper,
+/// another sigil, a body size that truncates or trails bytes, or a body that
+/// does not decode.
+#[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+pub fn participant_from_multiformats(bytes: &[u8]) -> Result<ThresholdParticipant, Error> {
+    let body = crate::payload::unwrap_body(bytes, crate::payload::THRESHOLD_PARTICIPANT_SIGIL)?;
+    participant_from_body(body)
 }
 
 /// The participant registry of one registry body
