@@ -459,7 +459,11 @@ fn test_custom_key_serde_roundtrip() {
     assert_eq!(back, mk);
 
     // binary format
-    let cbor = serde_cbor_2::to_vec(&mk).unwrap();
-    let back: Multikey = serde_cbor_2::from_slice(&cbor).unwrap();
+    let cbor: Vec<u8> = {
+        let mut buf = Vec::new();
+        ciborium::into_writer(&mk, &mut buf).unwrap();
+        buf
+    };
+    let back: Multikey = ciborium::from_reader(cbor.as_slice()).unwrap();
     assert_eq!(back, mk);
 }

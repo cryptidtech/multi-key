@@ -54,7 +54,7 @@ impl<'a> KdfView for View<'a> {
             .map_err(KdfError::Bcrypt)?;
 
         // prepare the attributes
-        let kdf_codec: Vec<u8> = kdf.codec.into();
+        let kdf_codec: Vec<u8> = crate::payload::codec_body(kdf.codec);
         let rounds: Vec<u8> = Varuint(rounds).into();
 
         // create a new Multikey from the viewed Multikey (self) and store the

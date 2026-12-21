@@ -1,0 +1,5 @@
+type Multikey struct {
+    codec: uint
+    comment: data
+    attributes: map<uint><data>
+}

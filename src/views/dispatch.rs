@@ -344,7 +344,7 @@ pub(crate) fn dispatch_cipher_attr_view<'a>(
     mk: &'a Multikey,
 ) -> Result<Box<dyn CipherAttrView + 'a>, Error> {
     let codec = if let Some(bytes) = mk.attributes.get(&AttrId::CipherCodec) {
-        Codec::try_from(bytes.as_slice())?
+        crate::payload::codec_from_body(bytes.as_slice())?
     } else {
         mk.codec
     };
@@ -595,7 +595,7 @@ pub(crate) fn dispatch_kdf_attr_view<'a>(
     mk: &'a Multikey,
 ) -> Result<Box<dyn KdfAttrView + 'a>, Error> {
     let codec = if let Some(bytes) = mk.attributes.get(&AttrId::KdfCodec) {
-        Codec::try_from(bytes.as_slice())?
+        crate::payload::codec_from_body(bytes.as_slice())?
     } else {
         mk.codec
     };

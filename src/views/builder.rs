@@ -1669,7 +1669,7 @@ mod tests {
         let mut mk = custom_key("attribute-derived");
         mk.attributes.insert(
             AttrId::CipherCodec,
-            Zeroizing::new(Vec::from(Codec::Ed25519Pub)),
+            Zeroizing::new(crate::payload::codec_body(Codec::Ed25519Pub)),
         );
 
         // a factory registered for the attribute-derived codec applies
@@ -1721,7 +1721,7 @@ mod tests {
         let mut mk = custom_key("attribute-derived");
         mk.attributes.insert(
             AttrId::KdfCodec,
-            Zeroizing::new(Vec::from(Codec::Ed25519Priv)),
+            Zeroizing::new(crate::payload::codec_body(Codec::Ed25519Priv)),
         );
 
         // no factory: the fallthrough error matches dispatch and names the

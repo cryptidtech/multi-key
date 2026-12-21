@@ -17,7 +17,7 @@ use ml_dsa::{
 use multi_codec::Codec;
 use multi_hash::{Multihash, mh};
 use multi_sig::{ViewBuilder, ms};
-use ssh_encoding::{Decode, Encode};
+use ssh_encoding::{Decode, Decoder, Encode};
 use zeroize::Zeroizing;
 
 /// SSH algorithm name for ML-DSA-65
@@ -150,8 +150,12 @@ impl<'a> ConvView for View<'a> {
         key_bytes
             .encode(&mut buff)
             .map_err(|e| ConversionsError::Ssh(e.into()))?;
-        let opaque_key_bytes = ssh_key::public::OpaquePublicKeyBytes::decode(&mut buff.as_slice())
-            .map_err(|e| ConversionsError::Ssh(e.into()))?;
+        let opaque_key_bytes = {
+            let mut dec =
+                Decoder::new(buff.as_slice()).map_err(|e| ConversionsError::Ssh(e.into()))?;
+            ssh_key::public::OpaquePublicKeyBytes::decode(&mut dec)
+                .map_err(|e| ConversionsError::Ssh(e.into()))?
+        };
 
         Ok(ssh_key::PublicKey::new(
             ssh_key::public::KeyData::Other(ssh_key::public::OpaquePublicKey {
@@ -182,9 +186,12 @@ impl<'a> ConvView for View<'a> {
         secret_bytes
             .encode(&mut buf)
             .map_err(|e| ConversionsError::Ssh(e.into()))?;
-        let opaque_private_key_bytes =
-            ssh_key::private::OpaquePrivateKeyBytes::decode(&mut buf.as_slice())
-                .map_err(|e| ConversionsError::Ssh(e.into()))?;
+        let opaque_private_key_bytes = {
+            let mut dec =
+                Decoder::new(buf.as_slice()).map_err(|e| ConversionsError::Ssh(e.into()))?;
+            ssh_key::private::OpaquePrivateKeyBytes::decode(&mut dec)
+                .map_err(|e| ConversionsError::Ssh(e.into()))?
+        };
 
         let pk = self.to_public_key()?;
         let key_bytes = {
@@ -196,9 +203,12 @@ impl<'a> ConvView for View<'a> {
         key_bytes
             .encode(&mut buf)
             .map_err(|e| ConversionsError::Ssh(e.into()))?;
-        let opaque_public_key_bytes =
-            ssh_key::public::OpaquePublicKeyBytes::decode(&mut buf.as_slice())
-                .map_err(|e| ConversionsError::Ssh(e.into()))?;
+        let opaque_public_key_bytes = {
+            let mut dec =
+                Decoder::new(buf.as_slice()).map_err(|e| ConversionsError::Ssh(e.into()))?;
+            ssh_key::public::OpaquePublicKeyBytes::decode(&mut dec)
+                .map_err(|e| ConversionsError::Ssh(e.into()))?
+        };
 
         Ok(ssh_key::PrivateKey::new(
             ssh_key::private::KeypairData::Other(ssh_key::private::OpaqueKeypair {

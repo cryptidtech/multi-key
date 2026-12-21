@@ -1,0 +1,8 @@
+type ShareEntry struct {
+    key: data
+    value: data
+}
+
+type ThresholdData struct {
+    shares: list<ShareEntry>
+}

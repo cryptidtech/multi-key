@@ -16,15 +16,18 @@
 //!   the ECC keys, threshold-signing-ready). Both are stored per share.
 //!
 //! A share is a `Codec::KeySplitShare` `Multikey` whose `AttrId::KeyData` is
-//! the CBOR-encoded share payload, so shares serialize to CBOR/JSON through the
-//! normal Multikey encoders.
+//! the BARE body of the share payload, so shares serialize through the two
+//! wire forms of the crate: the multiformats form carries the share payload
+//! in the sigil, size, and body bytes of the multiformats payload form, and
+//! the sealed VBARE form carries it as the sealed message of the
+//! `keysplit_share_payload` schema.
 
-use crate::mk::Attributes;
+use crate::mk::{Attributes, encode_varbytes_into};
 use crate::{AttrId, Builder, Error, Multikey};
 use multi_codec::Codec;
-use multi_util::CodecInfo;
+use multi_trait::{EncodeIntoBuffer, TryDecodeFrom};
+use multi_util::{CodecInfo, Varbytes, Varuint};
 use rand_core::CryptoRng;
-use serde::{Deserialize, Serialize};
 use vsss_rs::Gf256;
 use zeroize::Zeroizing;
 
@@ -32,45 +35,238 @@ fn err<E: core::fmt::Display>(e: E) -> Error {
     Error::KeySplit(e.to_string())
 }
 
-/// Serialize a value to CBOR bytes using `serde_cbor_2`.
-fn cbor_to_vec<T: Serialize>(value: &T) -> Result<Vec<u8>, Error> {
-    serde_cbor_2::to_vec(value).map_err(err)
-}
-
-/// Deserialize a value from CBOR bytes using `serde_cbor_2`.
-fn cbor_from_slice<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
-    serde_cbor_2::from_slice(bytes).map_err(err)
-}
-
 /// Sharing scheme tag stored in each share payload.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-enum Scheme {
+///
+/// On the wire the tag is the BARE `uint` of the `keysplit_scheme` schema:
+/// the code of the scheme as a varuint. The standalone sealed form of the
+/// tag is behind [`Scheme::seal`] and [`Scheme::open`] (the `vbare`
+/// feature).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scheme {
+    /// Feldman VSS over the scalar field of the key curve: verifiable, with
+    /// commitments.
     Feldman,
+    /// gf256 byte sharing: opaque byte secrets that round-trip exactly.
     Gf256,
 }
 
-/// The Feldman scalar share carried alongside an Ed25519/X25519 gf256 seed share.
-#[derive(Clone, Serialize, Deserialize)]
-struct DualPayload {
-    identifier: Vec<u8>,
-    value: Vec<u8>,
-    verifiers: Vec<Vec<u8>>,
+impl Scheme {
+    /// The scheme code of the Feldman scheme, as the share payload and the
+    /// `keysplit_scheme` schema write it
+    pub const FELDMAN_CODE: u64 = 0;
+
+    /// The scheme code of the gf256 scheme, as the share payload and the
+    /// `keysplit_scheme` schema write it
+    pub const GF256_CODE: u64 = 1;
 }
 
-/// CBOR payload stored in a `Codec::KeySplitShare` Multikey's key data.
-#[derive(Clone, Serialize, Deserialize)]
-struct SharePayload {
+impl From<Scheme> for u64 {
+    fn from(scheme: Scheme) -> Self {
+        match scheme {
+            Scheme::Feldman => Scheme::FELDMAN_CODE,
+            Scheme::Gf256 => Scheme::GF256_CODE,
+        }
+    }
+}
+
+impl TryFrom<u64> for Scheme {
+    type Error = Error;
+
+    fn try_from(code: u64) -> Result<Self, Self::Error> {
+        match code {
+            Self::FELDMAN_CODE => Ok(Scheme::Feldman),
+            Self::GF256_CODE => Ok(Scheme::Gf256),
+            other => Err(err(format!("unknown share scheme code {other:#x}"))),
+        }
+    }
+}
+
+/// The Feldman scalar share carried alongside an Ed25519/X25519 gf256 seed share.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DualPayload {
+    /// the share identifier of the Feldman share, as the big-endian scalar
+    /// representation bytes
+    pub identifier: Vec<u8>,
+    /// the Feldman share value, the secret scalar representation bytes
+    pub value: Zeroizing<Vec<u8>>,
+    /// the Feldman commitment set, one group-element byte string per
+    /// polynomial coefficient
+    pub verifiers: Vec<Vec<u8>>,
+}
+
+/// The payload stored in a `Codec::KeySplitShare` Multikey's key data.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SharePayload {
     /// the original (split) key's codec, as its multicodec code
-    codec: u64,
-    threshold: u16,
-    limit: u16,
-    scheme: Scheme,
-    identifier: Vec<u8>,
-    value: Vec<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    verifiers: Option<Vec<Vec<u8>>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    dual: Option<DualPayload>,
+    pub codec: u64,
+    /// the threshold of the split
+    pub threshold: u16,
+    /// the number of shares the split produced
+    pub limit: u16,
+    /// the sharing scheme of the share bytes
+    pub scheme: Scheme,
+    /// the share identifier, as the representation bytes of the identifier
+    /// scalar, or the one gf256 identifier byte
+    pub identifier: Vec<u8>,
+    /// the share value, the secret bytes of the share
+    pub value: Zeroizing<Vec<u8>>,
+    /// the Feldman commitment set, present for the Feldman scheme only
+    pub verifiers: Option<Vec<Vec<u8>>>,
+    /// the Feldman dual of an Ed25519/X25519 seed share, present only when
+    /// the scheme is gf256 and the split key is one of those two codecs
+    pub dual: Option<DualPayload>,
+}
+
+/// The dual payload body: the length-prefixed identifier and value bytes and
+/// the commitment list
+pub(crate) fn dual_payload_body(payload: &DualPayload) -> Vec<u8> {
+    let mut v = Vec::new();
+    encode_varbytes_into(&mut v, &payload.identifier);
+    encode_varbytes_into(&mut v, &payload.value);
+    payload.verifiers.len().encode_into_buffer(&mut v);
+    for verifier in &payload.verifiers {
+        encode_varbytes_into(&mut v, verifier);
+    }
+    v
+}
+
+/// The dual payload of one dual payload body
+///
+/// # Errors
+///
+/// Returns [`Error::KeySplit`] when a field or the commitment list does not
+/// decode, or the body carries trailing bytes.
+pub(crate) fn dual_payload_from_body(bytes: &[u8]) -> Result<DualPayload, Error> {
+    let (identifier, ptr) = Varbytes::try_decode_from(bytes).map_err(err)?;
+    let (value, ptr) = Varbytes::try_decode_from(ptr).map_err(err)?;
+    let (count, ptr) = Varuint::<usize>::try_decode_from(ptr).map_err(err)?;
+    let mut verifiers = Vec::with_capacity((*count).min(16));
+    let mut ptr = ptr;
+    for _ in 0..*count {
+        let (verifier, next) = Varbytes::try_decode_from(ptr).map_err(err)?;
+        verifiers.push(verifier.to_inner());
+        ptr = next;
+    }
+    if !ptr.is_empty() {
+        return Err(err(format!(
+            "the dual payload body carries {} trailing bytes",
+            ptr.len()
+        )));
+    }
+    Ok(DualPayload {
+        identifier: identifier.to_inner(),
+        value: Zeroizing::new(value.to_inner()),
+        verifiers,
+    })
+}
+
+/// The share payload body: the varuints of the codec, threshold, limit, and
+/// scheme code, the length-prefixed identifier and value bytes, and one
+/// optional field per present option, each a presence byte then the value
+///
+/// The body is the BARE framing of the `keysplit_share_payload` schema:
+/// `codec`, `threshold`, `limit`, and `scheme` are `uint` varints,
+/// `identifier` and `value` are `data`, and `verifiers` and `dual` are
+/// `optional` fields whose presence is one byte, `0x00` absent and `0x01`
+/// present.
+pub(crate) fn share_payload_body(payload: &SharePayload) -> Vec<u8> {
+    let mut v = Vec::new();
+    // codec, threshold, limit, scheme
+    payload.codec.encode_into_buffer(&mut v);
+    u64::from(payload.threshold).encode_into_buffer(&mut v);
+    u64::from(payload.limit).encode_into_buffer(&mut v);
+    u64::from(payload.scheme).encode_into_buffer(&mut v);
+    encode_varbytes_into(&mut v, &payload.identifier);
+    encode_varbytes_into(&mut v, &payload.value);
+    match &payload.verifiers {
+        None => v.push(0x00),
+        Some(verifiers) => {
+            v.push(0x01);
+            verifiers.len().encode_into_buffer(&mut v);
+            for verifier in verifiers {
+                encode_varbytes_into(&mut v, verifier);
+            }
+        }
+    }
+    match &payload.dual {
+        None => v.push(0x00),
+        Some(dual) => {
+            v.push(0x01);
+            v.extend_from_slice(&dual_payload_body(dual));
+        }
+    }
+    v
+}
+
+/// The share payload of one share payload body, the inverse of
+/// [`share_payload_body`]
+///
+/// # Errors
+///
+/// Returns [`Error::KeySplit`] when a field, an optional field, or the
+/// scheme code does not decode, or the body carries trailing bytes.
+pub(crate) fn share_payload_from_body(bytes: &[u8]) -> Result<SharePayload, Error> {
+    let (codec, ptr) = Varuint::<u64>::try_decode_from(bytes).map_err(err)?;
+    let (threshold, ptr) = Varuint::<u16>::try_decode_from(ptr).map_err(err)?;
+    let (limit, ptr) = Varuint::<u16>::try_decode_from(ptr).map_err(err)?;
+    let (scheme, ptr) = Varuint::<u64>::try_decode_from(ptr).map_err(err)?;
+    let (identifier, ptr) = Varbytes::try_decode_from(ptr).map_err(err)?;
+    let (value, ptr) = Varbytes::try_decode_from(ptr).map_err(err)?;
+    let (present, ptr) = Varuint::<u8>::try_decode_from(ptr).map_err(err)?;
+    let (verifiers, ptr) = match *present {
+        0 => (None, ptr),
+        1 => {
+            let (count, ptr) = Varuint::<usize>::try_decode_from(ptr).map_err(err)?;
+            let mut verifiers = Vec::with_capacity((*count).min(16));
+            let mut ptr = ptr;
+            for _ in 0..*count {
+                let (verifier, next) = Varbytes::try_decode_from(ptr).map_err(err)?;
+                verifiers.push(verifier.to_inner());
+                ptr = next;
+            }
+            (Some(verifiers), ptr)
+        }
+        other => {
+            return Err(err(format!(
+                "the verifiers optional carries the invalid presence byte {other}"
+            )));
+        }
+    };
+    let (present, ptr) = Varuint::<u8>::try_decode_from(ptr).map_err(err)?;
+    let dual = match *present {
+        0 => {
+            if !ptr.is_empty() {
+                return Err(err(format!(
+                    "the share payload body carries {} trailing bytes",
+                    ptr.len()
+                )));
+            }
+            None
+        }
+        1 => Some(dual_payload_from_body(ptr)?),
+        other => {
+            return Err(err(format!(
+                "the dual optional carries the invalid presence byte {other}"
+            )));
+        }
+    };
+    let scheme = Scheme::try_from(*scheme)?;
+    if *threshold == 0 {
+        return Err(err("the share payload threshold is zero"));
+    }
+    if *limit == 0 {
+        return Err(err("the share payload limit is zero"));
+    }
+    Ok(SharePayload {
+        codec: *codec,
+        threshold: *threshold,
+        limit: *limit,
+        scheme,
+        identifier: identifier.to_inner(),
+        value: Zeroizing::new(value.to_inner()),
+        verifiers,
+        dual,
+    })
 }
 
 // ---- per-curve Feldman (monomorphized to avoid ShareVerifier ambiguity) -----
@@ -425,11 +621,11 @@ fn build_payloads(
                 limit: n as u16,
                 scheme: Scheme::Gf256,
                 identifier: vec![id],
-                value: val,
+                value: val.into(),
                 verifiers: None,
                 dual: Some(DualPayload {
                     identifier: fid,
-                    value: fval,
+                    value: fval.into(),
                     verifiers: verifiers.clone(),
                 }),
             })
@@ -444,7 +640,7 @@ fn build_payloads(
                 limit: n as u16,
                 scheme: Scheme::Feldman,
                 identifier: id,
-                value: val,
+                value: val.into(),
                 verifiers: Some(verifiers.clone()),
                 dual: None,
             })
@@ -459,7 +655,7 @@ fn build_payloads(
                 limit: n as u16,
                 scheme: Scheme::Gf256,
                 identifier: vec![id],
-                value: val,
+                value: val.into(),
                 verifiers: None,
                 dual: None,
             })
@@ -467,15 +663,14 @@ fn build_payloads(
     }
 }
 
-fn wrap_share(orig: &Multikey, payload: &SharePayload) -> Result<Multikey, Error> {
-    let cbor = cbor_to_vec(payload)?;
+fn wrap_share(orig: &Multikey, payload: &SharePayload) -> Multikey {
     let mut attributes = Attributes::new();
-    attributes.insert(AttrId::KeyData, Zeroizing::new(cbor));
-    Ok(Multikey {
+    attributes.insert(AttrId::KeyData, Zeroizing::new(share_payload_body(payload)));
+    Multikey {
         codec: Codec::KeySplitShare,
         comment: orig.comment.clone(),
         attributes,
-    })
+    }
 }
 
 fn unwrap_share(mk: &Multikey) -> Result<SharePayload, Error> {
@@ -486,7 +681,7 @@ fn unwrap_share(mk: &Multikey) -> Result<SharePayload, Error> {
         .attributes
         .get(&AttrId::KeyData)
         .ok_or_else(|| err("share missing key data"))?;
-    cbor_from_slice(kd.as_slice())
+    share_payload_from_body(kd.as_slice())
 }
 
 // ---- public API -------------------------------------------------------------
@@ -505,7 +700,7 @@ pub fn split(
     let codec = mk.codec();
     let secret = crate::views::dispatch::dispatch_data_view(mk)?.secret_bytes()?;
     let payloads = build_payloads(codec, &secret, threshold, limit, rng)?;
-    payloads.iter().map(|p| wrap_share(mk, p)).collect()
+    Ok(payloads.iter().map(|p| wrap_share(mk, p)).collect())
 }
 
 /// Verify a single share's Feldman commitments (Feldman scheme, or the dual of
@@ -558,7 +753,7 @@ pub fn combine(shares: &[Multikey]) -> Result<Multikey, Error> {
             }
             let pairs: Vec<(Vec<u8>, Vec<u8>)> = payloads
                 .iter()
-                .map(|p| (p.identifier.clone(), p.value.clone()))
+                .map(|p| (p.identifier.clone(), p.value.to_vec()))
                 .collect();
             Zeroizing::new(ecc_combine(codec, &pairs)?)
         }
@@ -573,7 +768,7 @@ pub fn combine(shares: &[Multikey]) -> Result<Multikey, Error> {
                 .map(|p| {
                     Ok::<_, Error>((
                         *p.identifier.first().ok_or_else(|| err("bad gf256 id"))?,
-                        p.value.clone(),
+                        p.value.to_vec(),
                     ))
                 })
                 .collect::<Result<_, _>>()?;
@@ -816,8 +1011,19 @@ mod tests {
         let original = secret(&mk);
         let shares = split(&mk, 2, 3, rand::rng()).unwrap();
 
-        let cbor: Vec<Vec<u8>> = shares.iter().map(|s| cbor_to_vec(s).unwrap()).collect();
-        let from_cbor: Vec<Multikey> = cbor.iter().map(|b| cbor_from_slice(b).unwrap()).collect();
+        let cbor: Vec<Vec<u8>> = shares
+            .iter()
+            .map(|s| {
+                let mut buf = Vec::new();
+                ciborium::into_writer(s, &mut buf).unwrap();
+                buf
+            })
+            .collect();
+        let from_cbor: Vec<Multikey> = shares
+            .iter()
+            .zip(&cbor)
+            .map(|(_, bytes)| ciborium::from_reader(bytes.as_slice()).unwrap())
+            .collect();
         assert_eq!(
             secret(&combine(&from_cbor[0..2]).unwrap()),
             original,
@@ -847,7 +1053,7 @@ mod tests {
         let shares = split(&mk, 2, 3, rand::rng()).unwrap();
         let mut p = unwrap_share(&shares[0]).unwrap();
         p.value[0] ^= 0xff;
-        let bad = wrap_share(&mk, &p).unwrap();
+        let bad = wrap_share(&mk, &p);
         assert!(
             verify_share(&bad).is_err(),
             "tampered Feldman share must fail"
@@ -861,7 +1067,7 @@ mod tests {
         let shares = split(&mk, 2, 3, rand::rng()).unwrap();
         let mut p = unwrap_share(&shares[0]).unwrap();
         p.dual.as_mut().unwrap().value[0] ^= 0xff;
-        let bad = wrap_share(&mk, &p).unwrap();
+        let bad = wrap_share(&mk, &p);
         assert!(verify_share(&bad).is_err(), "tampered dual must fail");
     }
 

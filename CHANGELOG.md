@@ -5,6 +5,38 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.0] - 2026-12-21
+
+### Added
+
+- The sealed VBARE wire form behind the off-by-default `vbare` feature. `Multikey`, `Nonce`, and the threshold payload values seal and open through `multi_util::serde::vbare::VbareValue`: `mk.seal()` writes the two-byte schema-version header `01 00` and then the BARE body, and `Multikey::open(&sealed)` reads it back. `Nonce` follows the same shape. The schemas of `schemas/vbare/` compile into the crate through the new `build.rs` with `vbare-compiler`.
+- The threshold payload types behind `threshold`: the scheme (`Scheme`), the key-split share (`SharePayload`), the participant registry (`ThresholdParticipant` and its registry), and the dual payload (`DualPayload`). Each rides the outer wire as a payload value with its sigil from the `0xd04034`–`0xd04039` block: the participant registry, the key-split share, and the threshold data payloads are live, the rest are reserved and documented in `src/payload.rs`.
+- The `multiformats` feature (on by default) names the varint wire form explicitly, so a build selects its wire form feature by feature.
+- The `cross_form_tests` integration target behind `required-features = ["multiformats", "vbare"]`, plus the four per-form targets `serde_multiformats_binary`, `serde_multiformats_readable`, `serde_vbare`, and `vbare_tests`.
+
+### Changed
+
+- The `serde` feature takes exactly one wire form: a build carries `multiformats`, carries `vbare`, or carries neither, and a build that turns on `serde` with both or neither fails to compile, through the family guard of multi-codec 4.1. `--all-features` is no longer a valid build.
+- The multiformats wire bytes of every non-threshold `Multikey` and `Nonce` are unchanged from 3.2.0. The portable byte vectors of the non-threshold serde passes carry over byte for byte: the compact pin `ba 24 ed 01 08 …` of the Ed25519 public key, the readable pin, the encoded-string pins, and the null-key pin `ba 24 00 00 00` and null-nonce pin `bb 24 00`.
+- The threshold and key-split byte vectors regenerate to the payload-body shape. The attribute value of a payload no longer rides a `serde_cbor_2` envelope: it is the plain BARE body of the payload value, wrapped in the payload form (the sigil varuint, the body-size varuint, the body) in the multiformats outer wire and in the sealed form (the `01 00` header, the body) in the sealed outer wire, and a payload decoder accepts either wrapper form inside either outer wire. The regenerated pins are the wrapped-share pins of `tests/serde_multiformats_binary.rs` (`test_key_split_share_payload_compact`), the sealed pins of `tests/serde_vbare.rs` (`test_sealed_body_wraps_share_payload`, `test_sealed_decode_all_byte_forms`), the sealed wire pins of `tests/vbare_tests.rs` (`test_seal_is_header_and_body`, `test_open_rejections`, `test_open_varint_rejections`, `test_open_domain_rejections`, `test_attrs_in_seal`, `test_participants_seal_open`, `test_participant_seal_open`, `test_scheme_seal_open`, `test_share_payload_seal_open`, `test_dual_payload_seal_open`, `test_threshold_data_seal_framing`), and the cross-form pins of `tests/cross_form_tests.rs`.
+- The human-readable serde form keeps the attribute list of `(name, value)` pairs of 3.2.0; the payload attribute values in it are the base-encoded payload bodies of the new shape.
+- Secret attribute bytes stay `Zeroizing` in both wire forms: a sealed key carries the same ciphertext bytes through the sealed wrapper, and no payload path unwraps them.
+
+### Removed
+
+- `serde_cbor_2`: the crate no longer carries a CBOR dependency for the threshold payloads or for any serde pass.
+
+### Dependencies
+
+- Raised `multi-codec` from 2 to 4.1, `multi-hash` from 4 to 5, `multi-sig` from 3 to 4, `multi-util` from 2 to 3, and `multi-base` from 1.0 to 1.1, each with `default-features = false`, the family features forwarded per feature, and `std` forwarding to the family `std` features.
+- Added `vbare` 0.2 and `vbare-compiler` 0.2, both optional and both behind the `vbare` feature.
+- Added the `postcard` dev-dependency for the compact serde round trip over the sealed form.
+- Raised `ssh-encoding` from 0.3 to 0.4 (now a direct dependency) and resolved `ssh-key` to 0.7.1, which unifies the whole `ssh-encoding` tree on 0.4.
+
+### CI
+
+- The workflow runs `cargo check`, clippy `-D warnings`, the builds, and the tests over the three valid feature sets (`MULTIFORMATS`, `VBARE`, `BOTH_FORMS`) instead of `--all-features`, which no longer compiles.
+
 ## [3.2.0] - 2026-11-26
 
 ### Added
@@ -395,6 +427,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Initial published release on crates.io as `multi-key`.
 
 [3.2.0]: https://github.com/cryptidtech/multi-key/compare/v3.1.0...v3.2.0
+[4.0.0]: https://github.com/cryptidtech/multi-key/compare/v3.2.0...v4.0.0
 [3.1.0]: https://github.com/cryptidtech/multi-key/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/cryptidtech/multi-key/compare/v2.3.0...v3.0.0
 [2.3.0]: https://github.com/cryptidtech/multi-key/compare/v2.2.0...v2.3.0

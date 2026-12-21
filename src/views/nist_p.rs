@@ -120,7 +120,7 @@ impl<'a> CipherAttrView for View<'a> {
             .attributes
             .get(&AttrId::CipherCodec)
             .ok_or(CipherError::MissingCodec)?;
-        Ok(Codec::try_from(codec.as_slice())?)
+        crate::payload::codec_from_body(codec.as_slice())
     }
 
     fn nonce_bytes(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
@@ -148,7 +148,7 @@ impl<'a> KdfAttrView for View<'a> {
             .attributes
             .get(&AttrId::KdfCodec)
             .ok_or(KdfError::MissingCodec)?;
-        Ok(Codec::try_from(codec.as_slice())?)
+        crate::payload::codec_from_body(codec.as_slice())
     }
 
     fn salt_bytes(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
@@ -481,7 +481,7 @@ fn is_nistp_aead_allowed(codec: Codec) -> bool {
 
 /// Decode a sealed message produced by [`aead::encode_sealed`].
 fn decode_sealed(data: &[u8]) -> Result<(Codec, Vec<u8>, Vec<u8>), SealError> {
-    let (aead_codec, ptr) = Codec::try_decode_from(data)
+    let (aead_codec, ptr) = crate::payload::codec_split_body(data)
         .map_err(|_| SealError::InvalidFormat("missing aead codec".into()))?;
     let (nonce, ptr) = Varbytes::try_decode_from(ptr)
         .map_err(|_| SealError::InvalidFormat("missing nonce".into()))?;

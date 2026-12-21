@@ -1,0 +1,10 @@
+#import "threshold_participant/v1.bare"
+
+type ParticipantEntry struct {
+    key: data
+    value: ThresholdParticipant
+}
+
+type ThresholdParticipants struct {
+    entries: list<ParticipantEntry>
+}
