@@ -13,7 +13,6 @@ use ed25519_dalek::{
 use multi_codec::Codec;
 use multi_hash::{Multihash, mh};
 use multi_sig::{Multisig, ViewBuilder, ms};
-use multi_trait::TryDecodeFrom;
 use multi_util::Varuint;
 use zeroize::Zeroizing;
 
@@ -31,12 +30,7 @@ impl<'a> TryFrom<&'a Multikey> for View<'a> {
 
 impl<'a> AttrView for View<'a> {
     fn is_encrypted(&self) -> bool {
-        if let Some(v) = self.mk.attributes.get(&AttrId::KeyIsEncrypted)
-            && let Ok((b, _)) = Varuint::<bool>::try_decode_from(v.as_slice())
-        {
-            return b.to_inner();
-        }
-        false
+        super::is_encrypted(self.mk)
     }
 
     fn is_secret_key(&self) -> bool {
@@ -69,9 +63,7 @@ impl<'a> DataView for View<'a> {
         if !self.is_secret_key() {
             return Err(AttributesError::NotSecretKey(self.mk.codec).into());
         }
-        if self.is_encrypted() {
-            return Err(AttributesError::EncryptedKey.into());
-        }
+        super::ensure_unencrypted(self.mk)?;
         self.key_bytes()
     }
 }

@@ -36,7 +36,7 @@ use zeroize::Zeroizing;
 #[cfg(feature = "chacha20")]
 fn extract_meta_key(meta_key: &Multikey) -> Result<Zeroizing<Vec<u8>>, Error> {
     let dv = crate::views::dispatch::dispatch_data_view(meta_key)?;
-    let key = dv.key_bytes()?;
+    let key = dv.secret_bytes()?;
     if key.len() != 32 {
         return Err(Error::Threshold(ThresholdError::MetaEncryption(format!(
             "meta key must be 32 bytes, got {}",

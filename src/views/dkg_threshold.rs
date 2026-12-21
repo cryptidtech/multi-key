@@ -13,8 +13,6 @@
 use crate::Error;
 use crate::error::AttributesError;
 use crate::{AttrId, AttrView, Multikey, ThresholdAttrView, ThresholdKeyView};
-use multi_trait::TryDecodeFrom;
-use multi_util::Varuint;
 
 /// Read-only DKG threshold view over a [`Multikey`].
 pub(crate) struct View<'a> {
@@ -31,17 +29,7 @@ impl<'a> TryFrom<&'a Multikey> for View<'a> {
 
 impl<'a> AttrView for View<'a> {
     fn is_encrypted(&self) -> bool {
-        // A DKG share may itself be encrypted (the `KeyIsEncrypted` attribute is
-        // stamped on the multikey). Earlier revisions hardcoded `false`, which
-        // meant callers using `threshold_attr_view()` alone saw an unencrypted
-        // share even when it was sealed. Read the attribute directly so the
-        // status is authoritative regardless of which view the caller holds.
-        if let Some(v) = self.mk.attributes.get(&AttrId::KeyIsEncrypted)
-            && let Ok((b, _)) = Varuint::<bool>::try_decode_from(v.as_slice())
-        {
-            return b.to_inner();
-        }
-        false
+        super::is_encrypted(self.mk)
     }
 
     fn is_public_key(&self) -> bool {
