@@ -24,7 +24,7 @@ use multi_hash::{Multihash, mh};
 use multi_sig::{Multisig, ViewBuilder, ms};
 use multi_trait::TryDecodeFrom;
 use multi_util::{Varbytes, Varuint};
-use ssh_encoding::{Decode, Encode};
+use ssh_encoding::{Decode, Decoder, Encode};
 use std::fmt;
 use zeroize::Zeroizing;
 
@@ -176,7 +176,7 @@ impl<'a> CipherAttrView for View<'a> {
             .attributes
             .get(&AttrId::CipherCodec)
             .ok_or(CipherError::MissingCodec)?;
-        Ok(Codec::try_from(codec.as_slice())?)
+        crate::payload::codec_from_body(codec.as_slice())
     }
 
     fn nonce_bytes(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
@@ -204,7 +204,7 @@ impl<'a> KdfAttrView for View<'a> {
             .attributes
             .get(&AttrId::KdfCodec)
             .ok_or(KdfError::MissingCodec)?;
-        Ok(Codec::try_from(codec.as_slice())?)
+        crate::payload::codec_from_body(codec.as_slice())
     }
 
     fn salt_bytes(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
@@ -277,8 +277,12 @@ impl<'a> ConvView for View<'a> {
         key_bytes
             .encode(&mut buff)
             .map_err(|e| ConversionsError::Ssh(e.into()))?;
-        let opaque_key_bytes = ssh_key::public::OpaquePublicKeyBytes::decode(&mut buff.as_slice())
-            .map_err(|e| ConversionsError::Ssh(e.into()))?;
+        let opaque_key_bytes = {
+            let mut dec =
+                Decoder::new(buff.as_slice()).map_err(|e| ConversionsError::Ssh(e.into()))?;
+            ssh_key::public::OpaquePublicKeyBytes::decode(&mut dec)
+                .map_err(|e| ConversionsError::Ssh(e.into()))?
+        };
 
         Ok(ssh_key::PublicKey::new(
             ssh_key::public::KeyData::Other(ssh_key::public::OpaquePublicKey {
@@ -302,9 +306,12 @@ impl<'a> ConvView for View<'a> {
         secret_bytes
             .encode(&mut buf)
             .map_err(|e| ConversionsError::Ssh(e.into()))?;
-        let opaque_private_key_bytes =
-            ssh_key::private::OpaquePrivateKeyBytes::decode(&mut buf.as_slice())
-                .map_err(|e| ConversionsError::Ssh(e.into()))?;
+        let opaque_private_key_bytes = {
+            let mut dec =
+                Decoder::new(buf.as_slice()).map_err(|e| ConversionsError::Ssh(e.into()))?;
+            ssh_key::private::OpaquePrivateKeyBytes::decode(&mut dec)
+                .map_err(|e| ConversionsError::Ssh(e.into()))?
+        };
 
         let pk = self.to_public_key()?;
         let key_bytes = {
@@ -316,9 +323,12 @@ impl<'a> ConvView for View<'a> {
         key_bytes
             .encode(&mut buf)
             .map_err(|e| ConversionsError::Ssh(e.into()))?;
-        let opaque_public_key_bytes =
-            ssh_key::public::OpaquePublicKeyBytes::decode(&mut buf.as_slice())
-                .map_err(|e| ConversionsError::Ssh(e.into()))?;
+        let opaque_public_key_bytes = {
+            let mut dec =
+                Decoder::new(buf.as_slice()).map_err(|e| ConversionsError::Ssh(e.into()))?;
+            ssh_key::public::OpaquePublicKeyBytes::decode(&mut dec)
+                .map_err(|e| ConversionsError::Ssh(e.into()))?
+        };
 
         Ok(ssh_key::PrivateKey::new(
             ssh_key::private::KeypairData::Other(ssh_key::private::OpaqueKeypair {
@@ -436,7 +446,7 @@ type SealedParts = (Vec<u8>, Codec, Vec<u8>, Vec<u8>);
 fn decode_sealed(data: &[u8]) -> Result<SealedParts, SealError> {
     let (rsa_ct, ptr) = Varbytes::try_decode_from(data)
         .map_err(|_| SealError::InvalidFormat("missing RSA-OAEP ciphertext".into()))?;
-    let (aead_codec, ptr) = Codec::try_decode_from(ptr)
+    let (aead_codec, ptr) = crate::payload::codec_split_body(ptr)
         .map_err(|_| SealError::InvalidFormat("missing AEAD codec".into()))?;
     let (nonce, ptr) = Varbytes::try_decode_from(ptr)
         .map_err(|_| SealError::InvalidFormat("missing nonce".into()))?;

@@ -5,7 +5,7 @@
 
 # Multi-Key
 
-A Rust implementation of the [multiformats][MULTIFORMATS] [multikey specification][MULTIKEY] and [nonce specification][NONCE]. The published crate is **`multi-key`**. Depend on it as `multi-key = "3"` in `Cargo.toml`. Import it as `multi_key` in Rust, for example `use multi_key::Builder;`.
+A Rust implementation of the [multiformats][MULTIFORMATS] [multikey specification][MULTIKEY] and [nonce specification][NONCE]. The published crate is **`multi-key`**. Depend on it as `multi-key = "4"` in `Cargo.toml`. Import it as `multi_key` in Rust, for example `use multi_key::Builder;`.
 
 ## Current Status
 
@@ -456,6 +456,43 @@ KEM-based message encryption uses `SealView` and `OpenView`. The KEM shared secr
 
 Individual KEM views may restrict the allowed AEAD codec. For example, X25519-ML-KEM-768 only permits `Chacha20Poly1305` per its specification.
 
+## Serde Serialization
+
+The `serde` feature needs exactly one wire form: a build carries the `multiformats` form, the `vbare` form, or neither. `serde` with both or neither of the two form features fails to compile.
+
+To use serde over the sealed VBARE form, turn off the defaults and carry the `vbare` form with the key features you use:
+
+```toml
+[dependencies]
+multi-key = { version = "4.0", default-features = false, features = ["std", "serde", "vbare", "curve25519"] }
+```
+
+The default build rides `multiformats`, and the default serde writes the multiformats wire.
+
+The two wire forms of every value:
+
+| Value | Human-readable (JSON, etc.) | Compact with `multiformats` (default) | Compact with `vbare` |
+|---|---|---|---|
+| `Multikey` | struct `{ "codec": name, "comment": string, "attributes": [(name, base value), ...] }` | multiformats wire: the sigil varuint, the codec varint, the comment varbytes, the attribute count, and per attribute the code varint and the value varbytes; a payload attribute carries the payload wrapper (sigil, body size, body) around its body | sealed message: the two-byte schema-version header, then the BARE body (codec varuint, comment varbytes, the attribute map); a payload attribute carries the sealed wrapper (header, body) around its body |
+| `Nonce` | struct `{ "nonce": base value }` | multiformats wire: the sigil varuint, the content varbytes | sealed message: the header, then the content varbytes |
+| payload values (`Scheme`, `SharePayload`, `DualPayload`, and the marker registry) | base-encoded body string | the multiformats payload form (sigil, body size, body); inside an attribute, the wrapper rides the value varbytes | the sealed message (header, body); inside an attribute, the wrapper rides the value varbytes |
+
+The struct form is the same in both wire-form builds. The payload decoders read either wrapper form inside an attribute of either outer form.
+
+```rust
+# use multi_trait::Null;
+# use multi_util::serde::vbare::VbareValue;
+// the sealed form, with the vbare feature
+let sealed = mk.seal();
+let mk = Multikey::open(&sealed)?;
+
+// the multiformats form, the default wire
+let bytes = Vec::<u8>::from(&mk);
+let mk = Multikey::try_from(bytes.as_slice())?;
+```
+
+`EncodedMultikey` serializes as a single base-encoded string in readable form and as raw bytes in compact form. `AttrId` round-trips as either a name string or a `u8`. `KeyShare`, `ThresholdData`, and `ThresholdParticipant` run through the same two passes.
+
 ## Cargo Features
 
 Each algorithm and curve is its own feature, so you compile in only the key types you use. With `default-features = false` the crate provides only the `Multikey` data type, its attributes, the view traits, and the `ViewBuilder`; supply your own view implementations with `ViewBuilder::with_local_codec`. A hybrid key type compiles when every feature it combines is enabled. For example, Ed25519-ML-DSA-65 needs both `curve25519` and `ml-dsa`, and X25519-ML-KEM-768 needs both `curve25519` and `ml-kem`.
@@ -475,18 +512,20 @@ Each algorithm and curve is its own feature, so you compile in only the key type
 | `mayo` | yes | MAYO |
 | `ml-dsa` | yes | ML-DSA (FIPS 204) |
 | `ml-kem` | yes | ML-KEM (FIPS 203) |
+| `multiformats` | yes | The multiformats wire form of `Multikey`, `Nonce`, and the payload values, and the `serde` pass over it |
 | `p256` | yes | NIST P-256 |
 | `p384` | yes | NIST P-384 |
 | `p521` | yes | NIST P-521 |
 | `rsa` | yes | RSA |
 | `secp256k1` | yes | secp256k1 |
-| `serde` | yes | Serde serialization for `Multikey`, `KeyShare`, `SharePayload`, `ThresholdParticipant` |
+| `serde` | yes | Serde serialization for `Multikey`, `Nonce`, and the payload values; it needs exactly one of `multiformats` and `vbare` |
 | `slh-dsa` | yes | SLH-DSA (FIPS 205) |
 | `slow-tests` | no | Runs the tests the native test run holds out to stay on budget (SLH-DSA, Classic McEliece, XMSS). Enable to run the full suite |
 | `slow-tests-aarch64` | no | Holds out aarch64 test-run tests if the emulated run reaches its budget. Currently empty because the aarch64 run fits its budget with no test held out |
 | `slow-tests-riscv` | no | Holds out the tests that exceed the riscv64 emulated-run budget (FrodoKEM, RSA, bcrypt key encryption, Lamport-Merkle, MAYO5, sntrup Prime, X25519-FrodoKEM640). Enable to run the full emulated suite |
 | `sntrup` | yes | Streamlined NTRU Prime |
-| `threshold` | yes | Key splitting (`keysplit`) and the threshold marker attributes (`elliptic-curve`, `vsss-rs`, CBOR via `serde_cbor_2`) |
+| `threshold` | yes | Key splitting (`keysplit`) and the threshold marker attributes (`elliptic-curve`, `vsss-rs`) |
+| `vbare` | no | The sealed VBARE wire form: `seal` and `open` on `Multikey`, `Nonce`, and the payload values, and the `serde` pass over it |
 | `wasm` | no | WebAssembly randomness via `getrandom/wasm_js`; on `wasm32` targets `blsful` always uses its `rust` backend |
 | `xmss` | yes | XMSS |
 
@@ -501,7 +540,7 @@ Each algorithm and curve is its own feature, so you compile in only the key type
 - The `Partial` and `FullConfidential` disclosure modes and `encrypt_threshold_meta`, `decrypt_threshold_meta`, and `generate_meta_key` need the `chacha20` feature.
 - `ThresholdDisclosure::FullConfidentialial` is now `FullConfidential` (multi-sig 2.0). The wire value is unchanged.
 - Encode by reference with `Vec::<u8>::from(&mk)` to avoid cloning the key, including its secret bytes. The owned `From<Multikey>` still works.
-- `FingerprintView` hashes through multi-hash 3.0, which compiles in only the hash families you enable. Add the families you fingerprint with to your own `multi-hash` dependency, e.g. `multi-hash = { version = "3.0", features = ["sha3"] }`; a disabled family returns `UnsupportedHash`.
+- `FingerprintView` hashes through multi-hash 3.0, which compiles in only the hash families you enable. Add the families you fingerprint with to your own `multi-hash` dependency, e.g. `multi-hash = { version = "5.0", features = ["sha3"] }`; a disabled family returns `UnsupportedHash`.
 - `AttrId` parses from its name with `FromStr`, e.g. `"key-data".parse::<AttrId>()`.
 - The deprecated `Views` trait is gone. Replace `mk.sign_view()` with `ViewBuilder::new(&mk).sign().build()`, and likewise for the other view kinds; `cipher` and `kdf` take the second key, e.g. `.cipher(&key)`.
 

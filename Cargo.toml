@@ -51,6 +51,7 @@ default = [
     "mayo",
     "ml-dsa",
     "ml-kem",
+    "multiformats",
     "p256",
     "p384",
     "p521",
@@ -59,6 +60,7 @@ default = [
     "serde",
     "slh-dsa",
     "sntrup",
+    "std",
     "threshold",
     "xmss",
 ]
@@ -93,6 +95,18 @@ mayo = ["dep:pq-mayo", "dep:signature"]
 ml-dsa = ["dep:ml-dsa"]
 # ML-KEM (FIPS 203) sealing keys.
 ml-kem = ["aead", "dep:ml-kem"]
+# The multiformats payload wire forms (the sigil, size, and body wrappers of
+# the threshold and key-split payloads on the `Multikey` wire), and with
+# `serde` the active-form bytes of the binary serde form. The code lives in
+# `serde::multiformats`. Selecting `multiformats` for this crate should
+# select it for the whole family the way this feature forwards it: the
+# `serde` impls of the `multi-sig` re-exports need the same one wire form.
+multiformats = [
+    "multi-codec/multiformats",
+    "multi-hash/multiformats",
+    "multi-sig/multiformats",
+    "multi-util/multiformats",
+]
 # NIST P-256 ECDSA signing keys.
 p256 = [
     "aead",
@@ -127,7 +141,10 @@ p521 = [
 rsa = ["aead", "dep:getrandom", "dep:sad-rsa", "dep:sha2"]
 # secp256k1 ECDSA signing and ECDH sealing keys.
 secp256k1 = ["aead", "dep:elliptic-curve", "dep:k256"]
-serde = ["dep:serde", "multi-hash/serde", "multi-sig/serde"]
+# The serde traits of `Multikey` and `Nonce`. They need exactly one wire
+# form: `serde` with neither or both of `multiformats` and `vbare` is a
+# compile error.
+serde = ["dep:serde", "multi-codec/serde", "multi-hash/serde", "multi-sig/serde", "multi-util/serde"]
 # SLH-DSA (FIPS 205) signing keys.
 slh-dsa = ["dep:getrandom", "dep:slh-dsa"]
 # Tests that take over 60 seconds in a native debug build (SLH-DSA, Classic
@@ -146,14 +163,46 @@ slow-tests-riscv = []
 slow-tests-aarch64 = []
 # Streamlined NTRU Prime sealing keys.
 sntrup = ["aead", "dep:blake3", "dep:sntrup"]
+# Standard library support, forwarded to the family dependencies. The crate
+# itself needs no compile switch today; the feature carries the forwarding
+# contract of the family.
+std = [
+    "multi-base/std",
+    "multi-codec/std",
+    "multi-hash/std",
+    "multi-sig/std",
+    "multi-trait/std",
+    "multi-util/std",
+    "thiserror/std",
+    "serde?/std",
+]
 # Key splitting into verifiable shares and the threshold marker attributes.
-threshold = ["dep:elliptic-curve", "dep:serde", "dep:serde_cbor_2", "dep:vsss-rs"]
+threshold = ["dep:elliptic-curve", "dep:vsss-rs"]
+# The sealed VBARE wire forms: `seal` and `open` on `Multikey`, `Nonce`, and
+# the payload values, and with `serde` the sealed bytes of the binary serde
+# form. The code lives in `serde::vbare`. The `vbare` runtime needs
+# `std`. Selecting `vbare` for this crate should select it for the whole
+# family: turn off the default features of `multi-codec`, `multi-util`,
+# `multi-hash`, `multi-sig`, and `multi-base` and enable their `vbare`
+# feature, the way this feature forwards it here.
+vbare = [
+    "std",
+    "dep:anyhow",
+    "dep:vbare",
+    "dep:vbare-compiler",
+    "multi-codec/vbare",
+    "multi-hash/vbare",
+    "multi-sig/vbare",
+    "multi-util/vbare",
+]
+# Feature names required by the shared family CI workflow test step
 wasm = ["dep:getrandom_02", "getrandom/wasm_js"]
 # XMSS stateful signing keys.
 xmss = ["dep:pq-xmss", "multi-sig/xmss"]
 
 [dependencies]
 aes-gcm = { version = "0.11", optional = true }
+anyhow = { version = "1", optional = true }
 bcrypt-pbkdf = { version = "0.11", optional = true }
 blake2 = { version = "0.11.0", optional = true }
 blake3 = { version = "1.8", features = ["traits-preview", "zeroize"], optional = true }
@@ -172,15 +221,16 @@ k256 = { version = "0.14", features = ["ecdh"], optional = true }
 lamport_signature_plus = { version = "0.5.0", optional = true }
 ml-dsa = { version = "0.1.1", optional = true }
 ml-kem = { version = "0.3", optional = true }
-multi-base = { version = "1.0", default-features = false }
-multi-codec = "2"
-multi-hash = { version = "4", default-features = false }
-multi-sig = { version = "3", default-features = false }
+multi-base = { version = "1.1", default-features = false }
+multi-codec = { version = "4.1", default-features = false }
+multi-hash = { version = "5", default-features = false }
+multi-sig = { version = "4", default-features = false }
 multi-trait = { version = "1.1", default-features = false }
-multi-util = "2"
+multi-util = { version = "3", default-features = false }
 p256 = { version = "0.14", features = ["ecdsa", "ecdh"], optional = true }
 p384 = { version = "0.14", features = ["ecdsa", "ecdh"], optional = true }
 p521 = { version = "0.14", features = ["ecdsa", "ecdh"], optional = true }
+typenum = { version = "1.20", optional = true }
 # sad-rsa 0.10.4 is the rc.5-compatible release the retired compatibility
 # pin below waited for; it also fixes RUSTSEC-2026-0583 (panic on crafted
 # RSA private keys). Direct dependency on pkcs1 dropped: sad-rsa re-exports
@@ -196,19 +246,19 @@ rand_core_06 = { package = "rand_core", version = "0.6", features = ["getrandom"
 sad-rsa = { version = "0.10.4", features = ["sha2"], optional = true }
 sec1 = { version = "0.8", optional = true }
 serde = { version = "1.0", default-features = false, features = ["alloc", "derive"], optional = true }
-serde_cbor_2 = { version = "0.13.0", optional = true }
 sha2 = { version = "0.11", optional = true }
 sha3 = { version = "0.12", optional = true }
 shake = { version = "0.1", optional = true }
 signature = { version = "3", optional = true }
 slh-dsa = { version = "0.2.0-rc.5", optional = true }
 sntrup = { version = "0.4.0", optional = true }
-ssh-encoding = "0.3"
+ssh-encoding = "0.4"
 ssh-key = { version = "0.7.0-rc.11", default-features = false, features = ["alloc"] }
 subtle = "2"
 thiserror = { version = "2.0" }
-typenum = { version = "1.20", optional = true }
+# the `vbare` runtime carries the sealed message framing
 unsigned-varint = { version = "0.8", features = ["std"] }
+vbare = { version = "0.2", optional = true }
 vsss-rs = { version = "6", optional = true }
 x25519-dalek = { version = "3.0", features = ["static_secrets", "getrandom"], optional = true }
 zeroize = { version = "1", features = ["derive"] }
@@ -220,12 +270,17 @@ getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"], opti
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 blsful = { version = "4.2.0", default-features = false, features = ["blst"], optional = true }
 
+[build-dependencies]
+# the schema compiler of the sealed VBARE forms
+vbare-compiler = { version = "0.2", optional = true }
+
 [dev-dependencies]
+ciborium = "0.2"
 criterion = { version = "0.8", features = ["html_reports"] }
 # the hash families the tests fingerprint keys with
-multi-hash = { version = "4", default-features = false, features = ["blake2", "sha3"] }
+multi-hash = { version = "5", default-features = false, features = ["blake2", "sha3"] }
+postcard = { version = "1", features = ["use-std"] }
 proptest = "1.11"
-serde_cbor_2 = "0.13.0"
 serde_json = "1.0"
 serde_test = "1.0"
 
@@ -234,6 +289,31 @@ harness = false
 name = "multikey_bench"
 path = "benches/multikey_bench.rs"
 required-features = ["curve25519"]
+
+[[test]]
+name = "cross_form_tests"
+path = "tests/cross_form_tests.rs"
+required-features = ["multiformats", "vbare"]
+
+[[test]]
+name = "serde_multiformats_binary"
+path = "tests/serde_multiformats_binary.rs"
+required-features = ["serde", "multiformats"]
+
+[[test]]
+name = "serde_multiformats_readable"
+path = "tests/serde_multiformats_readable.rs"
+required-features = ["serde", "multiformats"]
+
+[[test]]
+name = "serde_vbare"
+path = "tests/serde_vbare.rs"
+required-features = ["serde", "vbare"]
+
+[[test]]
+name = "vbare_tests"
+path = "tests/vbare_tests.rs"
+required-features = ["vbare"]
 
 # Pedantic, nursery, and cargo lints are on. The allows suppress stylistic
 # lints that would require large-scale churn for minimal security benefit.

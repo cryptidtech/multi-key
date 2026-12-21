@@ -129,7 +129,7 @@ pub fn read_threshold_params(
             let cipher_info_bytes = mk.attributes.get(&AttrId::ThresholdMetaCipher).ok_or(
                 ThresholdError::MetaEncryption("missing ThresholdMetaCipher".to_string()),
             )?;
-            let cipher_info = ThresholdMetaCipher::from_cbor_bytes(cipher_info_bytes)?;
+            let cipher_info = ThresholdMetaCipher::decode_body(cipher_info_bytes)?;
 
             let meta_key = meta_key.ok_or(ThresholdError::MissingMetaKey)?;
             let key = extract_meta_key(meta_key)?;
@@ -147,7 +147,7 @@ pub fn read_threshold_params(
             let cipher_info_bytes = mk.attributes.get(&AttrId::ThresholdMetaCipher).ok_or(
                 ThresholdError::MetaEncryption("missing ThresholdMetaCipher".to_string()),
             )?;
-            let cipher_info = ThresholdMetaCipher::from_cbor_bytes(cipher_info_bytes)?;
+            let cipher_info = ThresholdMetaCipher::decode_body(cipher_info_bytes)?;
 
             let meta_key = meta_key.ok_or(ThresholdError::MissingMetaKey)?;
             let key = extract_meta_key(meta_key)?;
@@ -210,7 +210,7 @@ pub fn stamp_disclosure_attrs(
             attributes.insert(AttrId::EncryptedThresholdMeta, ciphertext.into());
             attributes.insert(
                 AttrId::ThresholdMetaCipher,
-                cipher_info.to_cbor_bytes()?.into(),
+                cipher_info.encode_body().into(),
             );
             attributes.insert(
                 AttrId::ThresholdDisclosure,
@@ -227,7 +227,7 @@ pub fn stamp_disclosure_attrs(
             attributes.insert(AttrId::EncryptedThresholdMeta, ciphertext.into());
             attributes.insert(
                 AttrId::ThresholdMetaCipher,
-                cipher_info.to_cbor_bytes()?.into(),
+                cipher_info.encode_body().into(),
             );
             attributes.insert(
                 AttrId::ThresholdDisclosure,
@@ -371,10 +371,10 @@ mod tests {
     }
 
     #[test]
-    fn test_metadata_cbor_roundtrip() {
+    fn test_metadata_body_roundtrip() {
         let meta = ThresholdMetadata::new(3, 5);
-        let bytes = meta.to_cbor_bytes().unwrap();
-        let decoded = ThresholdMetadata::from_cbor_bytes(&bytes).unwrap();
+        let bytes = meta.encode_body();
+        let decoded = ThresholdMetadata::decode_body(&bytes).unwrap();
         assert_eq!(meta, decoded);
     }
 
@@ -565,8 +565,7 @@ mod tests {
         attrs.insert(
             AttrId::ThresholdMetaCipher,
             ThresholdMetaCipher::new(Codec::Chacha20Poly1305, vec![0u8; 12])
-                .to_cbor_bytes()
-                .unwrap()
+                .encode_body()
                 .into(),
         );
         let mut share = meta_mk.clone();

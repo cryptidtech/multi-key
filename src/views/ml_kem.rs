@@ -155,7 +155,7 @@ impl<'a> FingerprintView for View<'a> {
 fn decode_sealed(data: &[u8]) -> Result<SealedParts, SealError> {
     let (kem_ct, ptr) = Varbytes::try_decode_from(data)
         .map_err(|_| SealError::InvalidFormat("missing kem ciphertext".into()))?;
-    let (aead_codec, ptr) = Codec::try_decode_from(ptr)
+    let (aead_codec, ptr) = crate::payload::codec_split_body(ptr)
         .map_err(|_| SealError::InvalidFormat("missing aead codec".into()))?;
     let (nonce, ptr) = Varbytes::try_decode_from(ptr)
         .map_err(|_| SealError::InvalidFormat("missing nonce".into()))?;
@@ -362,8 +362,7 @@ mod tests {
                 .unwrap()
                 .fingerprint(Codec::Sha3256)
                 .unwrap();
-            let fp_bytes: Vec<u8> = fp.into();
-            assert_ne!(fp_bytes, Vec::<u8>::new());
+            assert_eq!(fp.as_ref().len(), 32);
         }
     }
 

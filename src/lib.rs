@@ -149,6 +149,9 @@
 pub mod error;
 pub use error::Error;
 
+/// The two wire forms of the payload values of a `Multikey`
+pub(crate) mod payload;
+
 /// Multikey attribute IDs
 pub mod attrid;
 pub use attrid::AttrId;
@@ -211,7 +214,6 @@ pub mod types;
 pub use types::{KeyScheme, PrivateKeyBytes, PublicKeyBytes};
 
 /// Serde serialization
-#[cfg(feature = "serde")]
 pub mod serde;
 
 /// Commonly used items

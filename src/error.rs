@@ -34,6 +34,20 @@ pub enum Error {
     /// Key split/combine error
     #[error("key split error: {0}")]
     KeySplit(String),
+    /// A payload attribute carries neither of its two payload forms, a body
+    /// does not decode, or a payload form field does not decode
+    ///
+    /// Returned by the payload attribute wrapper on the wire of
+    /// [`Multikey`](crate::Multikey) and by the threshold marker body
+    /// readers when a payload attribute holds neither the multiformats
+    /// payload form (sigil, size, body) nor the sealed VBARE form (schema
+    /// version, body), or when the body itself does not decode.
+    #[error("payload attributes do not carry one of the two payload forms: {0}")]
+    PayloadForm(String),
+    #[cfg(feature = "vbare")]
+    /// A sealed VBARE envelope or body failed to decode or encode
+    #[error(transparent)]
+    Wire(#[from] multi_util::serde::vbare::WireError),
 
     /// Multibase conversion error
     #[error(transparent)]
@@ -129,9 +143,6 @@ pub enum AttributesError {
     /// No participant map
     #[error("Missing threshold participants")]
     MissingThresholdParticipants,
-    /// CBOR (de)serialization error for a threshold marker attribute
-    #[error("Threshold marker CBOR error: {0}")]
-    ThresholdMarkerCbor(String),
     /// The threshold marker bundle carries no authenticating signature.
     #[error("Missing threshold marker signature")]
     MissingThresholdMarkerSig,
@@ -423,6 +434,9 @@ impl Error {
             Self::Threshold(_) => "Threshold",
             Self::Verify(_) => "Verify",
             Self::KeySplit(_) => "KeySplit",
+            Self::PayloadForm(_) => "PayloadForm",
+            #[cfg(feature = "vbare")]
+            Self::Wire(_) => "Wire",
             Self::Multibase(_) => "Multibase",
             Self::Multicodec(_) => "Multicodec",
             Self::Multiutil(_) => "Multiutil",

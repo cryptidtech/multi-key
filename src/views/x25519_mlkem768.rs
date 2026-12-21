@@ -404,8 +404,7 @@ mod tests {
             .unwrap()
             .fingerprint(Codec::Sha3256)
             .unwrap();
-        let fp_bytes: Vec<u8> = fp.into();
-        assert_ne!(fp_bytes, Vec::<u8>::new());
+        assert_eq!(fp.as_ref().len(), 32);
     }
 
     #[test]

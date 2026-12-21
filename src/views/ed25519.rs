@@ -84,7 +84,7 @@ impl<'a> CipherAttrView for View<'a> {
             .attributes
             .get(&AttrId::CipherCodec)
             .ok_or(CipherError::MissingCodec)?;
-        Ok(Codec::try_from(codec.as_slice())?)
+        crate::payload::codec_from_body(codec.as_slice())
     }
 
     fn nonce_bytes(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
@@ -115,7 +115,7 @@ impl<'a> KdfAttrView for View<'a> {
             .attributes
             .get(&AttrId::KdfCodec)
             .ok_or(KdfError::MissingCodec)?;
-        Ok(Codec::try_from(codec.as_slice())?)
+        crate::payload::codec_from_body(codec.as_slice())
     }
 
     fn salt_bytes(&self) -> Result<Zeroizing<Vec<u8>>, Error> {

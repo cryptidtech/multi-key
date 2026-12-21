@@ -1,0 +1,4 @@
+type ThresholdParticipant struct {
+    vlad: data
+    public_share: data
+}

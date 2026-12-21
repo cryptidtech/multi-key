@@ -8,7 +8,7 @@
 //!
 //! - `AttrId::ThresholdGroupPublicKey` — the group/combined BLS public key
 //!   bytes (the split analogue of `AttrId::DkgGroupPublicKey`).
-//! - `AttrId::ThresholdParticipants` — a CBOR map keyed by share-identifier
+//! - `AttrId::ThresholdParticipants` — a body keyed by share-identifier
 //!   bytes (the Shamir x-coordinate, exactly as stored in
 //!   `AttrId::ShareIdentifier`/`SigShare`) to a `ThresholdParticipant`.
 //!
@@ -17,10 +17,11 @@
 //! split codecs (`Bls12381G1PrivShare`/`PubShare`, `Bls12381G2PrivShare`/
 //! `PubShare`) and the DKG codecs (`*ThreshPrivShare`/`*ThreshPubShare`).
 
+use crate::mk::encode_varbytes_into;
 use crate::{AttrId, Error, Multikey, error::AttributesError};
 use multi_codec::Codec;
-use multi_util::Varuint;
-use serde::{Deserialize, Serialize};
+use multi_trait::{EncodeIntoBuffer, TryDecodeFrom};
+use multi_util::{Varbytes, Varuint};
 use std::collections::BTreeMap;
 
 /// A single participant in a split (Shamir) threshold key.
@@ -31,12 +32,94 @@ use std::collections::BTreeMap;
 /// `ConvView::to_public_key` for `Bls12381G1PrivShare`/`Bls12381G2PrivShare`).
 /// This is what a controller uses to verify a participant's partial signature
 /// before accumulating it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThresholdParticipant {
     /// The participant's VLAD bytes (verifiable long-lived address / identity).
     pub vlad: Vec<u8>,
     /// The participant's BLS public key share `v_i` bytes.
     pub public_share: Vec<u8>,
+}
+
+/// The maximum size of a threshold participant registry. A `t`-of-`n`
+/// threshold key has at most `Limit` participants; reject an oversized
+/// registry (decode amplification / attacker-influenced blob).
+pub(crate) const MAX_THRESHOLD_PARTICIPANTS: usize = 1024;
+
+/// The registry body of a threshold marker: the share-identifier keys and
+/// participant entries of the `v1.bare` `threshold_participants` schema
+///
+/// The body is the BARE framing of the participant map: the count as a
+/// varuint, then one entry per participant in the key order of the domain
+/// map, the length-prefixed share-identifier bytes and participant body (the
+/// length-prefixed VLAD bytes and public key share bytes). A BARE map over
+/// the same entries in the same order writes the same bytes, so the registry
+/// carries the map byte for byte.
+pub(crate) fn participants_body(participants: &BTreeMap<Vec<u8>, ThresholdParticipant>) -> Vec<u8> {
+    let mut v = Vec::new();
+    participants.len().encode_into_buffer(&mut v);
+    for (key, participant) in participants {
+        encode_varbytes_into(&mut v, key);
+        encode_varbytes_into(&mut v, &participant.vlad);
+        encode_varbytes_into(&mut v, &participant.public_share);
+    }
+    v
+}
+
+/// The participant registry of one registry body
+///
+/// # Errors
+///
+/// Returns [`Error::PayloadForm`] when the count exceeds
+/// [`MAX_THRESHOLD_PARTICIPANTS`], an entry does not decode, a share
+/// identifier repeats, or the body carries trailing bytes.
+pub(crate) fn participants_from_body(
+    bytes: &[u8],
+) -> Result<BTreeMap<Vec<u8>, ThresholdParticipant>, Error> {
+    let (count, mut ptr) = Varuint::<usize>::try_decode_from(bytes)
+        .map_err(|e| payload_form_body("an oversized participant count", &e))?;
+    let count = *count;
+    if count > MAX_THRESHOLD_PARTICIPANTS {
+        return Err(Error::PayloadForm(format!(
+            "the threshold participant registry carries {count} participants, above the maximum {MAX_THRESHOLD_PARTICIPANTS}"
+        )));
+    }
+    let mut map: BTreeMap<Vec<u8>, ThresholdParticipant> = BTreeMap::new();
+    for _ in 0..count {
+        let (key, ptr1) = Varbytes::try_decode_from(ptr)?;
+        let (vlad, ptr2) = Varbytes::try_decode_from(ptr1)?;
+        let (share, ptr3) = Varbytes::try_decode_from(ptr2)?;
+        if map
+            .insert(
+                key.to_inner(),
+                ThresholdParticipant {
+                    vlad: vlad.to_inner(),
+                    public_share: share.to_inner(),
+                },
+            )
+            .is_some()
+        {
+            return Err(Error::PayloadForm(
+                "the threshold participant registry carries a duplicate share identifier"
+                    .to_string(),
+            ));
+        }
+        ptr = ptr3;
+    }
+    if !ptr.is_empty() {
+        return Err(Error::PayloadForm(format!(
+            "the threshold participant registry carries {} trailing bytes",
+            ptr.len()
+        )));
+    }
+    Ok(map)
+}
+
+/// The payload-form error of a participant or registry body that does not
+/// decode
+fn payload_form_body(message: &str, cause: &dyn core::fmt::Display) -> Error {
+    Error::PayloadForm(format!(
+        "the threshold participants body {message}: {cause}"
+    ))
 }
 
 /// The kind of threshold key a [`Multikey`] participates in.
@@ -141,20 +224,7 @@ impl<'a> MarkerView<'a> {
             .attributes
             .get(&AttrId::ThresholdParticipants)
             .ok_or(AttributesError::MissingThresholdParticipants)?;
-        let map: BTreeMap<Vec<u8>, ThresholdParticipant> = serde_cbor_2::from_slice(v)
-            .map_err(|e| AttributesError::ThresholdMarkerCbor(e.to_string()))?;
-        // CBOR-01: bound the registry size. A t-of-n threshold key has at most
-        // `Limit` participants; reject an oversized map (decode amplification /
-        // attacker-influenced blob). The CBOR decoder bounds only nesting depth,
-        // not map size, so this is the only size cap.
-        const MAX_THRESHOLD_PARTICIPANTS: usize = 1024;
-        if map.len() > MAX_THRESHOLD_PARTICIPANTS {
-            return Err(AttributesError::ThresholdMarkerCbor(
-                "threshold participant registry exceeds maximum size".to_string(),
-            )
-            .into());
-        }
-        Ok(map)
+        participants_from_body(v)
     }
 
     /// Split-key answer for the group public key.
@@ -198,16 +268,17 @@ pub fn set_group_public_key(mk: &mut Multikey, group_pubkey: &[u8]) {
 
 /// Stamp (set) the participant map on a [`Multikey`].
 ///
-/// Serializes a `BTreeMap<Vec<u8>, ThresholdParticipant>` to CBOR and inserts
-/// it under [`AttrId::ThresholdParticipants`]. Additive only.
+/// Writes the BARE registry body of the participant map (see
+/// [`participants_body`]) and inserts it under
+/// [`AttrId::ThresholdParticipants`]. Additive only.
 pub fn set_participants(
     mk: &mut Multikey,
     participants: &BTreeMap<Vec<u8>, ThresholdParticipant>,
 ) -> Result<(), Error> {
-    let bytes = serde_cbor_2::to_vec(participants)
-        .map_err(|e| AttributesError::ThresholdMarkerCbor(e.to_string()))?;
-    mk.attributes
-        .insert(AttrId::ThresholdParticipants, bytes.into());
+    mk.attributes.insert(
+        AttrId::ThresholdParticipants,
+        participants_body(participants).into(),
+    );
     Ok(())
 }
 
@@ -225,16 +296,22 @@ pub fn participants(mk: &Multikey) -> Result<BTreeMap<Vec<u8>, ThresholdParticip
 /// `(group_public_key, participants, threshold, limit)` — that is signed to
 /// authenticate the marker (TSIG-1). The signature attribute itself is excluded
 /// (the getters read only the bundle attrs), so signing and verifying recompute
-/// the same bytes. `BTreeMap` serializes in deterministic key order.
+/// the same bytes. The encoding is the BARE framing of the tuple: the
+/// length-prefixed group key bytes, then the registry body of the participant
+/// map, then the `threshold` and `limit` values as varuints. `BTreeMap`
+/// writes the registry entries in deterministic key order.
 pub fn canonical_marker_bytes(mk: &Multikey) -> Result<Vec<u8>, Error> {
     let mv = MarkerView::new(mk);
     let group = mv.group_public_key()?;
     let participants = mv.participants()?;
     let threshold = mv.threshold()?;
     let limit = mv.participant_count()?;
-    let payload = (group, participants, threshold, limit);
-    serde_cbor_2::to_vec(&payload)
-        .map_err(|e| Error::Attributes(AttributesError::ThresholdMarkerCbor(e.to_string())))
+    let mut bytes = Vec::new();
+    encode_varbytes_into(&mut bytes, &group);
+    bytes.extend_from_slice(&participants_body(&participants));
+    threshold.encode_into_buffer(&mut bytes);
+    limit.encode_into_buffer(&mut bytes);
+    Ok(bytes)
 }
 
 /// Authenticate the marker bundle: sign `canonical_marker_bytes(mk)` with
@@ -365,5 +442,87 @@ mod tests {
         set_participants(&mut mk, &map).unwrap();
         let got = participants(&mk).unwrap();
         assert_eq!(got, map);
+    }
+
+    /// The registry body pins the BARE framing of the participant map, the
+    /// same bytes the `map<data><ThresholdParticipant>` of the schema writes
+    #[test]
+    fn participants_body_matches_map_schema() {
+        let mut map = BTreeMap::new();
+        map.insert(
+            vec![0xAA, 0x00],
+            ThresholdParticipant {
+                vlad: vec![0x01, 0x02],
+                public_share: vec![0x03],
+            },
+        );
+        // the count, then per entry the key and the participant body, each
+        // `data` field under its own length prefix
+        assert_eq!(
+            participants_body(&map),
+            vec![0x01, 0x02, 0xAA, 0x00, 0x02, 0x01, 0x02, 0x01, 0x03]
+        );
+        assert_eq!(
+            participants_from_body(&participants_body(&map)).unwrap(),
+            map
+        );
+
+        // the empty registry carries the zero count alone
+        assert_eq!(participants_body(&BTreeMap::new()), vec![0x00]);
+    }
+
+    /// The canonical marker bytes are deterministic: the same bundle signs
+    /// the same bytes whatever order the callers built the registry in
+    #[test]
+    fn canonical_marker_bytes_are_deterministic() {
+        // the marker rides a real split share, which carries the threshold
+        // and limit attrs the bundle reads
+        let base = g1_priv();
+        let share = ViewBuilder::new(&base)
+            .threshold()
+            .build()
+            .unwrap()
+            .split(3, 5)
+            .unwrap()[0]
+            .clone();
+        let entry_a = (
+            vec![0x11u8, 0x00],
+            ThresholdParticipant {
+                vlad: vec![9, 9, 9],
+                public_share: vec![7; 48],
+            },
+        );
+        let entry_b = (
+            vec![0u8; 32],
+            ThresholdParticipant {
+                vlad: vec![8, 8, 8],
+                public_share: vec![6; 48],
+            },
+        );
+        let stamp = |first: &(Vec<u8>, ThresholdParticipant),
+                     second: &(Vec<u8>, ThresholdParticipant)|
+         -> Multikey {
+            let mut mk = share.clone();
+            set_group_public_key(&mut mk, &[1, 2, 3, 4]);
+            let mut map = BTreeMap::new();
+            map.insert(first.0.clone(), first.1.clone());
+            map.insert(second.0.clone(), second.1.clone());
+            set_participants(&mut mk, &map).unwrap();
+            mk
+        };
+        // the same registry, built in either insertion order, writes the
+        // same canonical bytes: the entries write in key order
+        let ca = canonical_marker_bytes(&stamp(&entry_a, &entry_b)).unwrap();
+        let cb = canonical_marker_bytes(&stamp(&entry_b, &entry_a)).unwrap();
+        assert_eq!(ca, cb, "the registry entries write in key order");
+
+        // the framing: the length-prefixed group key, the registry body, the
+        // threshold, then the limit
+        assert_eq!(ca[0], 0x04, "the group key length");
+        assert_eq!(&ca[1..5], &[1, 2, 3, 4], "the group key bytes");
+        assert_eq!(ca[ca.len() - 2], 0x03, "the threshold varint");
+        assert_eq!(ca[ca.len() - 1], 0x05, "the limit varint");
+        let registry = participants_from_body(&ca[5..ca.len() - 2]).unwrap();
+        assert_eq!(registry.len(), 2, "the registry body decodes back");
     }
 }

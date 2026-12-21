@@ -93,7 +93,7 @@ impl<'a> TryDecodeFrom<'a> for Nonce {
 
     fn try_decode_from(bytes: &'a [u8]) -> Result<(Self, &'a [u8]), Self::Error> {
         // decode the sigil
-        let (sigil, ptr) = Codec::try_decode_from(bytes)?;
+        let (sigil, ptr) = crate::payload::codec_split_body(bytes)?;
         if sigil != SIGIL {
             return Err(NonceError::MissingSigil.into());
         }
@@ -183,7 +183,7 @@ mod tests {
         let n = Nonce {
             nonce: vec![9u8; 200],
         };
-        let mut want: Vec<u8> = SIGIL.into();
+        let mut want: Vec<u8> = crate::payload::codec_body(SIGIL);
         want.extend(Vec::<u8>::from(Varbytes::new(n.nonce.clone())));
         assert_eq!(Vec::<u8>::from(&n), want);
     }

@@ -119,7 +119,7 @@ impl<'a> KdfAttrView for View<'a> {
             .attributes
             .get(&AttrId::KdfCodec)
             .ok_or(KdfError::MissingCodec)?;
-        Ok(Codec::try_from(codec.as_slice())?)
+        crate::payload::codec_from_body(codec.as_slice())
     }
 
     fn salt_bytes(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
@@ -292,13 +292,13 @@ impl<'a> CipherView for View<'a> {
 
         // prepare the cipher attributes
         let cattr = dispatch_cipher_attr_view(cipher)?;
-        let cipher_codec: Vec<u8> = cipher.codec.into();
+        let cipher_codec: Vec<u8> = crate::payload::codec_body(cipher.codec);
         let key_length: Vec<u8> = Varuint(cattr.key_length()?).into();
         let is_encrypted: Vec<u8> = Varuint(true).into();
 
         // get a view on the kdf attributes
         let kattr = dispatch_kdf_attr_view(cipher)?;
-        let kdf_codec: Vec<u8> = kattr.kdf_codec()?.into();
+        let kdf_codec: Vec<u8> = crate::payload::codec_body(kattr.kdf_codec()?);
         let salt = kattr.salt_bytes()?;
         let rounds: Vec<u8> = Varuint(kattr.rounds()?).into();
 

@@ -1,4 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+//! The serde `Serialize` impls of the multikey types
+//!
+//! Binary formats carry the bytes of the one wire form that the build
+//! enables: a [`Multikey`] and a [`Nonce`] carry the outer wire of the
+//! build, the multiformats form or the sealed VBARE form. The
+//! human-readable forms carry the name-readable struct of the type.
+
 use crate::{AttrId, Multikey, Nonce, mk, nonce};
 use multi_util::{EncodedVarbytes, EncodingInfo, Varbytes};
 use serde::ser::{self, SerializeStruct};
@@ -18,8 +25,7 @@ impl ser::Serialize for Nonce {
             )?;
             ss.end()
         } else {
-            let v: Vec<u8> = self.into();
-            serializer.serialize_bytes(&v)
+            serializer.serialize_bytes(super::wire::to_wire_nonce(self).as_slice())
         }
     }
 }
@@ -63,8 +69,8 @@ impl ser::Serialize for Multikey {
             ss.end()
         } else {
             // the encoding carries secret key bytes, so wipe it when done
-            let v = Zeroizing::new(Vec::<u8>::from(self));
-            serializer.serialize_bytes(&v)
+            let v = Zeroizing::new(super::wire::to_wire(self));
+            serializer.serialize_bytes(v.as_slice())
         }
     }
 }

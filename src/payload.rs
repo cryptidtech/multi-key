@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The two wire forms of the payload values of a [`Multikey`]
+//!
+//! Six values of a `Multikey` or of its payloads carry structured
+//! payloads, and six multicodec sigils of the multi-codec table name
+//! them:
+//!
+//! | Value | Where it rides | Sigil |
+//! |-------|----------------|-------|
+//! | [`ThresholdParticipant`](crate::views::threshold_marker::ThresholdParticipant) | a participant record | `0xd04034` |
+//! | the marker participant registry | the `ThresholdParticipants` attribute | `0xd04035` |
+//! | the share [`Scheme`](crate::keysplit::tag) | a share payload field | `0xd04036` |
+//! | the Feldman dual payload | inside a seed-share payload | `0xd04037` |
+//! | the share payload | the `KeyData` attribute of a `KeySplitShare` key | `0xd04038` |
+//! | [`ThresholdData`](crate::views::bls12381::ThresholdData) | the `ThresholdData` attribute | `0xd04039` |
+//!
+//! A payload attribute always has the form of the value that holds it (the
+//! rules R-payload-form records in the plan). The attribute bytes of a
+//! `Multikey` in memory, and the body of every wire form the encoders
+//! write, are the value's BARE body: the bytes that the attribute helpers
+//! (`From<ThresholdData> for Vec<u8>`, the participant body writers)
+//! produce. The two wire forms differ only in the wrapper around that
+//! body:
+//!
+//! - The multiformats payload form is the sigil as a varuint, then the body
+//!   size as a varuint, then the body. The multiformats encoder of a
+//!   `Multikey` writes every payload attribute in that form.
+//! - The VBARE payload form is a sealed message of its schema: the schema
+//!   version as a little-endian `u16`, then the body. The sealed VBARE
+//!   encoder of a `Multikey` (`serde::vbare`) writes every payload
+//!   attribute in that form, and the sealed form of a standalone payload
+//!   value is behind its `seal` and `open` methods.
+//!
+//! In a build with both forms (which selects no `serde` form), a payload
+//! decoder accepts both payload forms: a VBARE payload starts with the
+//! version header `01 00`, and a multiformats payload starts with a sigil
+//! varuint whose first byte is `0x80` or more, because every sigil is
+//! `0xd04034` or more. In a build with one form the decoder of the
+//! `Multikey` accepts both forms as well, so the bytes of a value in one
+//! form read in every build that has that form.
+//!
+//! The multi-codec sigil allocation of the payloads runs `0xd04034` to
+//! `0xd04039`: `0xd04034` a threshold participant, `0xd04035` the marker
+//! participant registry, `0xd04036` a share scheme, `0xd04037` a key-split
+//! dual payload, `0xd04038` the key-split share payload, and `0xd04039`
+//! the BLS share collection. Only the three that ride a `Multikey`
+//! attribute have their constants below: the other three carry their
+//! single values inside the share payload body and the marker registry, so
+//! no attribute ever wraps them.
+//!
+//! The three attribute payloads of this table are the marker registry, the
+//! `KeySplitShare` key data, and the BLS share collection. The registry
+//! bodies are hand-rolled in [`crate::views::threshold_marker`], the share
+//! payload bodies in [`crate::keysplit`], because their domain types live
+//! behind the `threshold` feature and the wrappers of this module run in
+//! every build: the sigil framing of an attribute needs no domain type.
+
+use crate::{AttrId, Error};
+use multi_codec::Codec;
+use multi_trait::{EncodeInto, TryDecodeFrom};
+use multi_util::Varuint;
+
+/// The varuint body of a codec, as the byte value the codec attributes and
+/// the multiformats outer framing carry
+pub(crate) fn codec_body(codec: Codec) -> Vec<u8> {
+    u64::from(codec).encode_into()
+}
+
+/// The codec of exactly one varuint and nothing else, as the attribute
+/// value the cipher and KDF views read
+///
+/// # Errors
+///
+/// Returns [`Error::Multicodec`] when the varuint does not decode, trails
+/// bytes, or names an unknown code.
+pub(crate) fn codec_from_body(bytes: &[u8]) -> Result<Codec, Error> {
+    let (code, rest) = u64::try_decode_from(bytes).map_err(Error::Multitrait)?;
+    if !rest.is_empty() {
+        return Err(multi_codec::Error::TrailingData {
+            consumed: bytes.len() - rest.len(),
+            remaining: rest.len(),
+        }
+        .into());
+    }
+    Codec::try_from(code).map_err(Error::from)
+}
+
+/// The codec of a leading varuint and the bytes after it, as the outer
+/// framing reads the sigil and the key codec
+///
+/// # Errors
+///
+/// Returns [`Error::Multicodec`] when the varuint does not decode or names
+/// an unknown code.
+pub(crate) fn codec_split_body(bytes: &[u8]) -> Result<(Codec, &[u8]), Error> {
+    let (code, rest) = u64::try_decode_from(bytes).map_err(Error::Multitrait)?;
+    let codec = Codec::try_from(code).map_err(Error::from)?;
+    Ok((codec, rest))
+}
+
+/// The sigil of the marker participant registry payload, from the
+/// multi-codec table
+pub(crate) const THRESHOLD_PARTICIPANTS_SIGIL: u64 = 0x00d0_4035;
+
+/// The sigil of the key-split share payload, from the multi-codec table
+pub(crate) const KEYSPLIT_SHARE_PAYLOAD_SIGIL: u64 = 0x00d0_4038;
+
+/// The sigil of the BLS key threshold data payload, from the multi-codec
+/// table
+pub(crate) const THRESHOLD_DATA_SIGIL: u64 = 0x00d0_4039;
+
+/// The sealed VBARE framing header at schema version 1: the schema version
+/// as a little-endian `u16`
+///
+/// The `serde::vbare` module keeps its `SCHEMA_VERSION` at the same value;
+/// a test keeps the two in sync.
+pub(crate) const SEALED_HEADER: [u8; 2] = [0x01, 0x00];
+
+/// The sigil of a payload attribute of a key codec, or `None` for an
+/// attribute that carries no payload value
+///
+/// The `KeyData` attribute of a `Codec::KeySplitShare` key carries the
+/// share payload; on every other key codec the `KeyData` attribute carries
+/// the raw key bytes and rides no form.
+pub(crate) fn attr_sigil(codec: Codec, attr: AttrId) -> Option<u64> {
+    match (codec, attr) {
+        (Codec::KeySplitShare, AttrId::KeyData) => Some(KEYSPLIT_SHARE_PAYLOAD_SIGIL),
+        (_, AttrId::ThresholdData) => Some(THRESHOLD_DATA_SIGIL),
+        (_, AttrId::ThresholdParticipants) => Some(THRESHOLD_PARTICIPANTS_SIGIL),
+        _ => None,
+    }
+}
+
+/// The multiformats form of a payload attribute: the sigil as a varuint, the
+/// body size as a varuint, then the body
+///
+/// Present in every build without the `vbare`-without-`multiformats`
+/// feature set. In a build with the `vbare` feature and without the
+/// `multiformats` feature the one wire form is the sealed form, so this
+/// function is absent; in a build with neither form feature the attribute
+/// writers carry this form too.
+#[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+pub(crate) fn wrap_multiformats(sigil: u64, body: &[u8]) -> Vec<u8> {
+    let size = body.len().encode_into();
+    let mut v = Vec::with_capacity(2 + sigil.encode_into().len() + size.len() + body.len());
+    v.extend_from_slice(&sigil.encode_into());
+    v.extend_from_slice(&size);
+    v.extend_from_slice(body);
+    v
+}
+
+/// The sealed VBARE form of a payload attribute: the schema version as a
+/// little-endian `u16`, then the body
+///
+/// The body alone already carries no form marker, so no form check runs on
+/// it; the schema compiler of every sealed encoder reads it once more.
+#[cfg(feature = "vbare")]
+pub(crate) fn wrap_sealed(body: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(SEALED_HEADER.len() + body.len());
+    v.extend_from_slice(&SEALED_HEADER);
+    v.extend_from_slice(body);
+    v
+}
+
+/// The payload form of the build: the wrapper that the outer encoders write
+/// around a payload attribute body
+///
+/// In a build with `vbare` and without `multiformats` the sealed form is the
+/// one wire form, so every outer form wraps it sealed. Every other build
+/// wraps the multiformats payload form; the sealed form is still available
+/// there through the sealed encoders of `serde::vbare`.
+#[cfg(all(feature = "vbare", not(feature = "multiformats")))]
+pub(crate) fn wrap_payload(_sigil: u64, body: &[u8]) -> Vec<u8> {
+    // the sigil is the form marker of the multiformats payload form; the
+    // one wire form of this build is the sealed message
+    wrap_sealed(body)
+}
+
+/// The active payload form of a payload body, in every other build
+#[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+pub(crate) fn wrap_payload(sigil: u64, body: &[u8]) -> Vec<u8> {
+    wrap_multiformats(sigil, body)
+}
+
+/// The body of a payload attribute, from either wire form
+///
+/// The bytes carry exactly one form: the sealed VBARE form (the two-byte
+/// schema version header, then the body) or the multiformats form (the sigil
+/// varuint of `sigil`, the body size as a varuint, then exactly that many
+/// body bytes). The returned slice borrows the body.
+///
+/// # Errors
+///
+/// Returns [`Error::PayloadForm`] when the bytes carry neither form, another
+/// sigil, or a body size that truncates or trails bytes, and a decoding
+/// error when a varuint does not decode.
+pub(crate) fn unwrap_body(bytes: &[u8], sigil: u64) -> Result<&[u8], Error> {
+    if bytes.len() >= SEALED_HEADER.len()
+        && bytes[0] == SEALED_HEADER[0]
+        && bytes[1] == SEALED_HEADER[1]
+    {
+        return Ok(&bytes[SEALED_HEADER.len()..]);
+    }
+
+    let (found, ptr) = Varuint::<u64>::try_decode_from(bytes)?;
+    let found = *found;
+    if found != sigil {
+        return Err(Error::PayloadForm(format!(
+            "payload sigil {found:#x} is not the expected {sigil:#x}"
+        )));
+    }
+    let (size, ptr) = Varuint::<usize>::try_decode_from(ptr)?;
+    let size = *size;
+    if size > ptr.len() {
+        return Err(Error::PayloadForm(format!(
+            "payload body size {size} exceeds the remaining {} bytes",
+            ptr.len()
+        )));
+    }
+    if size < ptr.len() {
+        return Err(Error::PayloadForm(format!(
+            "payload body size {size} carries {} trailing bytes",
+            ptr.len() - size
+        )));
+    }
+    Ok(&ptr[..size])
+}

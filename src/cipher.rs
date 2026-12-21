@@ -29,7 +29,7 @@ impl Builder {
             .attributes
             .get(&AttrId::CipherCodec)
             .ok_or(CipherError::MissingCodec)?;
-        self.codec = Codec::try_from(v.as_slice())?;
+        self.codec = crate::payload::codec_from_body(v.as_slice())?;
 
         // try to look up the key_length in the multikey attributes
         if let Some(v) = mk.attributes.get(&AttrId::CipherKeyLen) {

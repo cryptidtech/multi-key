@@ -334,7 +334,7 @@ mod tests {
     ))]
     #[test]
     fn test_sealed_wire_layout() {
-        let mut tail: Vec<u8> = Codec::Chacha20Poly1305.into();
+        let mut tail: Vec<u8> = crate::payload::codec_body(Codec::Chacha20Poly1305);
         tail.extend_from_slice(&[1, 4, 2, 5, 6]);
         assert_eq!(encode_sealed(Codec::Chacha20Poly1305, &[4], &[5, 6]), tail);
         let mut kem = vec![2, 8, 9];

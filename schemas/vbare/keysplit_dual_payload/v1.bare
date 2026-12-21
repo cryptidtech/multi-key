@@ -1,0 +1,5 @@
+type DualPayload struct {
+    identifier: data
+    value: data
+    verifiers: list<data>
+}

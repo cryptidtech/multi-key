@@ -1,0 +1,16 @@
+type DualPayload struct {
+    identifier: data
+    value: data
+    verifiers: list<data>
+}
+
+type SharePayload struct {
+    codec: uint
+    threshold: uint
+    limit: uint
+    scheme: uint
+    identifier: data
+    value: data
+    verifiers: optional<list<data>>
+    dual: optional<DualPayload>
+}

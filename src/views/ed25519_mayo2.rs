@@ -344,10 +344,8 @@ mod tests {
             .fingerprint(Codec::Sha3256)
             .unwrap();
 
-        let fp1_bytes: Vec<u8> = fp1.into();
-        let fp2_bytes: Vec<u8> = fp2.into();
-        assert_eq!(fp1_bytes, fp2_bytes);
-        assert_ne!(fp1_bytes, Vec::<u8>::new());
+        assert!(fp1 == fp2);
+        assert_eq!(fp1.as_ref().len(), 32);
     }
 
     #[test]

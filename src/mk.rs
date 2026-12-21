@@ -334,7 +334,15 @@ impl From<&Multikey> for Vec<u8> {
         // add in the codec-specific attributes
         for (id, attr) in &mk.attributes {
             u8::from(*id).encode_into_buffer(&mut v);
-            encode_varbytes_into(&mut v, attr);
+            // a payload attribute rides the active payload form on the
+            // wire: the sigil, size, and body bytes of the multiformats
+            // payload form, or the sealed message of its schema
+            if let Some(sigil) = crate::payload::attr_sigil(mk.codec, *id) {
+                let wrapped = crate::payload::wrap_payload(sigil, attr);
+                encode_varbytes_into(&mut v, &Zeroizing::new(wrapped));
+            } else {
+                encode_varbytes_into(&mut v, attr);
+            }
         }
         v
     }
@@ -364,12 +372,12 @@ impl<'a> TryDecodeFrom<'a> for Multikey {
         let start_len = bytes.len();
 
         // decode the sigil
-        let (sigil, ptr) = Codec::try_decode_from(bytes)?;
+        let (sigil, ptr) = crate::payload::codec_split_body(bytes)?;
         if sigil != SIGIL {
             return Err(Error::MissingSigil);
         }
         // decode the key codec
-        let (codec, ptr) = Codec::try_decode_from(ptr)?;
+        let (codec, ptr) = crate::payload::codec_split_body(ptr)?;
         // decode the comment
         let (comment, ptr) = Varbytes::try_decode_from(ptr)?;
         let comment = String::from_utf8(comment.to_inner())?;
@@ -389,10 +397,21 @@ impl<'a> TryDecodeFrom<'a> for Multikey {
                 for _ in 0..*num_attr {
                     let (id, ptr) = AttrId::try_decode_from(p)?;
                     let (attr, ptr) = Varbytes::try_decode_from(ptr)?;
+                    // a payload attribute on the wire carries the active
+                    // payload form around the body; strip it, so the
+                    // in-memory value is the plain body again
                     // Per-attribute size is already capped by Varbytes'
-                    // MAX_DECODED_SIZE (16 MiB). The total decoded-size cap
-                    // below provides a second layer of protection.
-                    if attributes.insert(id, attr.to_inner().into()).is_some() {
+                    // MAX_DECODED_SIZE (16 MiB) before the payload body is
+                    // unwrapped, so the unwrap re-slices within the cap.
+                    // The total decoded-size cap below provides a second
+                    // layer of protection.
+                    let attr = match crate::payload::attr_sigil(codec, id) {
+                        Some(sigil) => {
+                            Zeroizing::new(crate::payload::unwrap_body(&attr, sigil)?.to_vec())
+                        }
+                        None => attr.to_inner().into(),
+                    };
+                    if attributes.insert(id, attr).is_some() {
                         return Err(Error::DuplicateAttribute(id.code()));
                     }
                     // Enforce total decoded size cap
@@ -2080,9 +2099,10 @@ impl Builder {
             attributes.insert(AttrId::Limit, n_bytes.into());
         }
         attributes.insert(AttrId::EncryptedThresholdMeta, encrypted_meta.into());
-        if let Ok(bytes) = cipher_info.to_cbor_bytes() {
-            attributes.insert(AttrId::ThresholdMetaCipher, bytes.into());
-        }
+        attributes.insert(
+            AttrId::ThresholdMetaCipher,
+            cipher_info.encode_body().into(),
+        );
         attributes.insert(
             AttrId::ThresholdDisclosure,
             Zeroizing::new(threshold_meta::ThresholdDisclosure::encode_into(&mode)),
@@ -2149,8 +2169,8 @@ mod tests {
             .with_algorithm_name("reference-layout")
             .try_build()
             .unwrap();
-        let mut want: Vec<u8> = SIGIL.into();
-        want.extend(Vec::<u8>::from(mk.codec));
+        let mut want: Vec<u8> = crate::payload::codec_body(SIGIL);
+        want.extend(crate::payload::codec_body(mk.codec));
         want.extend(Vec::<u8>::from(Varbytes::new(comment.into_bytes())));
         want.extend(Vec::<u8>::from(Varuint(mk.attributes.len())));
         for (id, attr) in &mk.attributes {
@@ -2775,9 +2795,9 @@ mod tests {
         use multi_trait::EncodeInto;
         // Craft a multikey that claims more than MAX_ATTRIBUTES attributes.
         let mut bad = Vec::new();
-        let sigil_bytes: Vec<u8> = Codec::Multikey.into();
+        let sigil_bytes: Vec<u8> = crate::payload::codec_body(Codec::Multikey);
         bad.extend(sigil_bytes); // sigil
-        let codec_bytes: Vec<u8> = Codec::Ed25519Priv.into();
+        let codec_bytes: Vec<u8> = crate::payload::codec_body(Codec::Ed25519Priv);
         bad.extend(codec_bytes); // codec
         let msg = Varbytes::new(Vec::new());
         bad.extend(msg.encode_into()); // empty comment

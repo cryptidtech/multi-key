@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
+//! The serde `Deserialize` impls of the multikey types
+//!
+//! Binary formats carry the bytes of the one wire form that the build
+//! enables: a [`Multikey`] and a [`Nonce`] carry the outer wire of the
+//! build, the multiformats form or the sealed VBARE form. The human-readable
+//! forms carry the name-readable struct of the type.
+
 use crate::{
     AttrId, Multikey, Nonce,
     mk::{self, Attributes},
     nonce,
 };
-use core::{fmt, marker::PhantomData};
+use core::fmt;
 use multi_codec::Codec;
 use multi_util::EncodedVarbytes;
 use serde::{
@@ -13,18 +20,14 @@ use serde::{
 };
 use zeroize::Zeroizing;
 
-/// Visitor for the non-human-readable `Deserialize` paths. It decodes `T`
-/// straight from the input bytes, so it works with deserializers that lend
-/// borrowed slices and with reader-based ones that hand over an owned buffer.
-/// An owned buffer is zeroized after decoding because a `Multikey` can carry
-/// secret key bytes.
-struct ByteBufVisitor<T>(PhantomData<T>);
+/// Visitor for the non-human-readable `Deserialize` path of a [`Nonce`]. It
+/// decodes the value straight from the input bytes, so it works with
+/// deserializers that lend borrowed slices and with reader-based ones that
+/// hand over an owned buffer.
+struct NonceByteBufVisitor;
 
-impl<T> Visitor<'_> for ByteBufVisitor<T>
-where
-    T: for<'a> TryFrom<&'a [u8], Error = crate::Error>,
-{
-    type Value = T;
+impl Visitor<'_> for NonceByteBufVisitor {
+    type Value = Nonce;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("byte buffer")
@@ -32,7 +35,31 @@ where
 
     // serde's default `visit_borrowed_bytes` forwards here
     fn visit_bytes<E: Error>(self, v: &[u8]) -> Result<Self::Value, E> {
-        T::try_from(v).map_err(E::custom)
+        super::wire::from_wire_nonce(v).map_err(|e| E::custom(e.to_string()))
+    }
+
+    fn visit_byte_buf<E: Error>(self, v: Vec<u8>) -> Result<Self::Value, E> {
+        self.visit_bytes(v.as_slice())
+    }
+}
+
+/// Visitor for the non-human-readable `Deserialize` path of a
+/// [`Multikey`]. It decodes the value straight from the input bytes, so it
+/// works with deserializers that lend borrowed slices and with reader-based
+/// ones that hand over an owned buffer. An owned buffer is zeroized after
+/// decoding because a `Multikey` can carry secret key bytes.
+struct MultikeyByteBufVisitor;
+
+impl Visitor<'_> for MultikeyByteBufVisitor {
+    type Value = Multikey;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("byte buffer")
+    }
+
+    // serde's default `visit_borrowed_bytes` forwards here
+    fn visit_bytes<E: Error>(self, v: &[u8]) -> Result<Self::Value, E> {
+        super::wire::from_wire(v).map_err(|e| E::custom(e.to_string()))
     }
 
     fn visit_byte_buf<E: Error>(self, v: Vec<u8>) -> Result<Self::Value, E> {
@@ -88,7 +115,7 @@ impl<'de> Deserialize<'de> for Nonce {
         if deserializer.is_human_readable() {
             deserializer.deserialize_struct(nonce::SIGIL.as_str(), FIELDS, NonceVisitor)
         } else {
-            deserializer.deserialize_byte_buf(ByteBufVisitor(PhantomData))
+            deserializer.deserialize_byte_buf(NonceByteBufVisitor)
         }
     }
 }
@@ -212,7 +239,7 @@ impl<'de> Deserialize<'de> for Multikey {
         if deserializer.is_human_readable() {
             deserializer.deserialize_struct(mk::SIGIL.as_str(), FIELDS, MultikeyVisitor)
         } else {
-            deserializer.deserialize_byte_buf(ByteBufVisitor(PhantomData))
+            deserializer.deserialize_byte_buf(MultikeyByteBufVisitor)
         }
     }
 }
