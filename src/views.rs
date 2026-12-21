@@ -11,7 +11,7 @@
 //! [`ThresholdView`]), and introspection ([`ThresholdDisclosureView`],
 //! [`MerkleStateView`]).
 //!
-//! Construct views with [`ViewBuilder`](crate::views::builder::ViewBuilder):
+//! Construct views with [`ViewBuilder`]:
 //! a fluent kind selector plus optional local-codec factories for custom
 //! protocol keys. The marker and threshold metadata helpers are also public:
 //! `threshold_marker` (with the `threshold` feature) and [`threshold_meta`].

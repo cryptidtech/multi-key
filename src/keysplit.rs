@@ -39,8 +39,7 @@ fn err<E: core::fmt::Display>(e: E) -> Error {
 ///
 /// On the wire the tag is the BARE `uint` of the `keysplit_scheme` schema:
 /// the code of the scheme as a varuint. The standalone sealed form of the
-/// tag is behind [`Scheme::seal`] and [`Scheme::open`] (the `vbare`
-/// feature).
+/// tag is `Scheme`'s `VbareValue` impl (the `vbare` feature).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scheme {
     /// Feldman VSS over the scalar field of the key curve: verifiable, with

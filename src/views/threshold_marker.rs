@@ -269,7 +269,7 @@ pub fn set_group_public_key(mk: &mut Multikey, group_pubkey: &[u8]) {
 /// Stamp (set) the participant map on a [`Multikey`].
 ///
 /// Writes the BARE registry body of the participant map (see
-/// [`participants_body`]) and inserts it under
+/// `participants_body`) and inserts it under
 /// [`AttrId::ThresholdParticipants`]. Additive only.
 pub fn set_participants(
     mk: &mut Multikey,

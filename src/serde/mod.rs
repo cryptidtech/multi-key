@@ -7,8 +7,8 @@
 //! - `multiformats` (the `multiformats` feature): the multiformats outer
 //!   wire of a `Multikey` and of a `Nonce` (the attribute helpers of
 //!   [`crate::mk`] and [`crate::nonce`] write them), and with it the sigil,
-//!   size, and body wrappers of the payload attributes that
-//!   [`crate::payload`] carries.
+//!   size, and body wrappers of the payload attributes that the
+//!   `crate::payload` module carries.
 //! - `vbare` (the `vbare` feature): the sealed VBARE outer wire of a
 //!   `Multikey` and of a `Nonce`, and of the payload values, with their
 //!   `seal` and `open`.

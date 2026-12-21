@@ -7,9 +7,9 @@
 //!
 //! | Value | Where it rides | Sigil |
 //! |-------|----------------|-------|
-//! | [`ThresholdParticipant`](crate::views::threshold_marker::ThresholdParticipant) | a participant record | `0xd04034` |
+//! | [`ThresholdParticipant`] | a participant record | `0xd04034` |
 //! | the marker participant registry | the `ThresholdParticipants` attribute | `0xd04035` |
-//! | the share [`Scheme`](crate::keysplit::tag) | a share payload field | `0xd04036` |
+//! | the share [`Scheme`](crate::keysplit::Scheme) | a share payload field | `0xd04036` |
 //! | the Feldman dual payload | inside a seed-share payload | `0xd04037` |
 //! | the share payload | the `KeyData` attribute of a `KeySplitShare` key | `0xd04038` |
 //! | [`ThresholdData`](crate::views::bls12381::ThresholdData) | the `ThresholdData` attribute | `0xd04039` |
