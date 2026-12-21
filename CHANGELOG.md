@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.1] - 2026-12-21
+
+### Changed
+
+- The three reserved payload sigils of the `0xd04034`–`0xd04039` block now carry their multiformats form: the threshold participant record `0xd04034` wraps through the new `participant_multiformats` and `participant_from_multiformats`, the share scheme `0xd04036` wraps through `scheme_multiformats` and `scheme_from_multiformats`, and the key-split dual payload `0xd04037` wraps through `dual_payload_multiformats` and `dual_payload_from_multiformats`. Each body is the BARE body the sealed message carries, the standalone readers of each form open the other form's bytes, and the hex pins of both forms live in `tests/vbare_tests.rs` and `tests/cross_form_tests.rs`.
+- The dual payload rides a `Multikey` attribute: the `ShareDual` attribute of a `Codec::KeySplitShare` key carries the payload attribute framing in both wire forms, set and read through the new `set_share_dual` and `share_dual` of `keysplit`.
+- The standalone multiformats wraps are absent in a build with `vbare` and without `multiformats`, where the sealed form is the one wire form.
+- The README records the family-crate defaults rule for the sealed VBARE serde build (`multi-codec`, `multi-util`, `multi-hash`, `multi-sig`, and `multi-base` ride the `multiformats` form by default, so a family crate with its defaults reunifies the form and breaks the one-wire-form build), fixes the install snippet to `multi-key = "4.0"`, and corrects the stale multi-hash version reference.
+
 ## [4.0.0] - 2026-12-21
 
 ### Added
@@ -427,6 +436,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Initial published release on crates.io as `multi-key`.
 
 [3.2.0]: https://github.com/cryptidtech/multi-key/compare/v3.1.0...v3.2.0
+[4.0.1]: https://github.com/cryptidtech/multi-key/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/cryptidtech/multi-key/compare/v3.2.0...v4.0.0
 [3.1.0]: https://github.com/cryptidtech/multi-key/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/cryptidtech/multi-key/compare/v2.3.0...v3.0.0
