@@ -426,7 +426,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "slow-tests-riscv")]
     #[test]
     fn test_sntrup_public_key_derivation() {
         for codec in SNTRUP_KEY_CODECS {
@@ -449,7 +448,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "slow-tests-riscv")]
+    #[cfg(not(feature = "pqc"))]
     #[test]
     fn test_sntrup_fingerprint() {
         for codec in SNTRUP_KEY_CODECS {
@@ -471,12 +470,10 @@ mod tests {
                 .unwrap()
                 .fingerprint(Codec::Sha3256)
                 .unwrap();
-            let fp_bytes: Vec<u8> = fp.into();
-            assert_ne!(fp_bytes, Vec::<u8>::new());
+            assert_ne!(fp.as_ref().len(), 0);
         }
     }
 
-    #[cfg(feature = "slow-tests-riscv")]
     #[test]
     fn test_sntrup_seal_open_roundtrip() {
         let aead_codecs = [

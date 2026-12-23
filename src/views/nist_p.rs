@@ -42,7 +42,7 @@ fn pub_codec(codec: Codec) -> Codec {
     }
 }
 
-fn msig_codec(codec: Codec) -> Codec {
+pub(crate) fn msig_codec(codec: Codec) -> Codec {
     match codec {
         Codec::P256Pub | Codec::P256Priv => Codec::Es256Msig,
         Codec::P384Pub | Codec::P384Priv => Codec::Es384Msig,
@@ -680,7 +680,7 @@ impl<'a> OpenView for View<'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "pqc")))]
 mod ecies_tests {
     use super::*;
     use crate::ViewBuilder;

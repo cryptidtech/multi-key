@@ -4,9 +4,13 @@
 
 #![cfg(feature = "lamport")]
 use multi_codec::Codec;
-use multi_key::{Builder, Multikey, ViewBuilder};
+use multi_key::Builder;
+#[cfg(not(feature = "pqc"))]
+use multi_key::{Multikey, ViewBuilder};
+#[cfg(not(feature = "pqc"))]
 use multi_sig::{Multisig, ViewBuilder as SigViewBuilder};
 
+#[cfg(not(feature = "pqc"))]
 #[test]
 fn test_merkle_sign_advance_and_verify() {
     let mut rng = rand::rng();
@@ -58,6 +62,7 @@ fn test_merkle_sign_advance_and_verify() {
     assert_eq!(rv.next_index().unwrap(), 1);
 }
 
+#[cfg(not(feature = "pqc"))]
 #[test]
 fn test_merkle_threshold_split_sign_combine_verify() {
     let mut rng = rand::rng();

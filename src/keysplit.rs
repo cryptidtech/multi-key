@@ -916,7 +916,8 @@ pub fn combine(shares: &[Multikey]) -> Result<Multikey, Error> {
         feature = "p256",
         feature = "rsa",
         feature = "sntrup",
-        all(feature = "slh-dsa", feature = "slow-tests")
+        all(feature = "slh-dsa", feature = "slow-tests"),
+        not(feature = "pqc")
     )
 ))]
 mod tests {
@@ -1014,7 +1015,7 @@ mod tests {
         }
 
         // ── RSA ──
-        #[cfg(all(feature = "rsa", feature = "slow-tests-riscv"))]
+        #[cfg(feature = "rsa")]
         #[test]
         fn roundtrip_rsa() {
             assert_all(&crate::mk::RSA_KEY_CODECS);
@@ -1065,7 +1066,7 @@ mod tests {
             assert_all(&crate::mk::MCELIECE_KEY_CODECS);
         }
 
-        #[cfg(all(feature = "frodokem", feature = "slow-tests-riscv"))]
+        #[cfg(feature = "frodokem")]
         #[test]
         fn roundtrip_frodokem() {
             assert_all(&crate::mk::FRODOKEM_KEY_CODECS);
@@ -1087,6 +1088,7 @@ mod tests {
     }
 
     // ── Scheme/property checks ──
+    #[cfg(not(feature = "pqc"))]
     #[cfg(feature = "curve25519")]
     #[test]
     fn ed25519_x25519_carry_verifiable_dual() {
@@ -1108,6 +1110,7 @@ mod tests {
         feature = "p521",
         feature = "secp256k1"
     ))]
+    #[cfg(not(feature = "pqc"))]
     #[test]
     fn feldman_curves_emit_commitments() {
         for &codec in &[
@@ -1126,6 +1129,7 @@ mod tests {
     }
 
     // ── Serialization: a KeySplitShare is a Multikey; CBOR + JSON round-trip ──
+    #[cfg(not(feature = "pqc"))]
     #[cfg(all(feature = "p256", feature = "serde"))]
     #[test]
     fn share_survives_cbor_and_json() {
@@ -1168,6 +1172,7 @@ mod tests {
     }
 
     // ── Negative tests ──
+    #[cfg(not(feature = "pqc"))]
     #[cfg(feature = "p256")]
     #[test]
     fn tampered_feldman_share_fails_verify() {
@@ -1182,6 +1187,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[cfg(feature = "curve25519")]
     #[test]
     fn tampered_dual_fails_verify() {
@@ -1193,6 +1199,7 @@ mod tests {
         assert!(verify_share(&bad).is_err(), "tampered dual must fail");
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[cfg(feature = "p256")]
     #[test]
     fn below_threshold_does_not_recover() {
@@ -1204,6 +1211,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[cfg(all(feature = "p256", feature = "secp256k1"))]
     #[test]
     fn mixed_and_empty_and_public_rejected() {
@@ -1223,6 +1231,7 @@ mod tests {
         assert!(split(&pk, 2, 3, rand::rng()).is_err(), "public key");
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[cfg(feature = "p256")]
     #[test]
     fn invalid_params_rejected() {

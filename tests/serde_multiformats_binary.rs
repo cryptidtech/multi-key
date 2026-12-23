@@ -8,20 +8,31 @@
 //! every key that carries no payload attribute is unchanged. This target
 //! needs the `serde` and `multiformats` features.
 
+#[cfg(not(feature = "pqc"))]
 use multi_base::Base;
+#[cfg(not(feature = "pqc"))]
 use multi_codec::Codec;
+#[cfg(not(feature = "pqc"))]
 use multi_hash::EncodedMultihash;
-use multi_trait::{EncodeInto, Null};
+#[cfg(not(feature = "pqc"))]
+use multi_trait::EncodeInto;
+use multi_trait::Null;
+#[cfg(not(feature = "pqc"))]
 use multi_util::CodecInfo;
 use serde_test::{Configure, Token, assert_de_tokens, assert_de_tokens_error, assert_tokens};
 
-use multi_key::{AttrId, Builder, Multikey, ViewBuilder, nonce};
+#[cfg(not(feature = "pqc"))]
+use multi_key::{AttrId, Builder, ViewBuilder};
+use multi_key::{Multikey, nonce};
+#[cfg(not(feature = "pqc"))]
 use zeroize::Zeroizing;
 
+#[cfg(all(feature = "curve25519", not(feature = "pqc")))]
 #[cfg(feature = "curve25519")]
 use std::collections::BTreeMap;
 
 #[cfg(feature = "curve25519")]
+#[cfg(not(feature = "pqc"))]
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Wrapper {
     map: BTreeMap<EncodedMultihash, Multikey>,
@@ -29,7 +40,7 @@ struct Wrapper {
 
 /// the derive-driven pass of a binary and a readable format over a map
 /// keyed by fingerprints
-#[cfg(feature = "curve25519")]
+#[cfg(all(feature = "curve25519", not(feature = "pqc")))]
 #[test]
 fn test_serde_macros() {
     let bytes =
@@ -70,7 +81,7 @@ fn test_serde_macros() {
 
 /// the binary form of a non-threshold `Multikey` stays the multiformats
 /// outer wire, byte for byte
-#[cfg(feature = "curve25519")]
+#[cfg(all(feature = "curve25519", not(feature = "pqc")))]
 #[test]
 fn test_serde_compact() {
     let bytes =
@@ -166,7 +177,7 @@ fn test_null_nonce_serde_compact() {
 
 /// the key data of a key-split share carries the payload wrapper of the
 /// multiformats form on the wire, and its body reads back
-#[cfg(all(feature = "threshold", feature = "p256"))]
+#[cfg(all(feature = "threshold", feature = "p256", not(feature = "pqc")))]
 #[test]
 fn test_key_split_share_payload_compact() {
     use multi_key::keysplit;
@@ -215,7 +226,7 @@ fn test_key_split_share_payload_compact() {
 
 /// the share dual attribute of a key-split share carries the payload wrapper
 /// of the multiformats form on the wire, and its body reads back
-#[cfg(all(feature = "threshold", feature = "p256"))]
+#[cfg(all(feature = "threshold", feature = "p256", not(feature = "pqc")))]
 #[test]
 fn test_share_dual_attribute_compact() {
     use multi_key::keysplit::{self, DualPayload, set_share_dual, share_dual};

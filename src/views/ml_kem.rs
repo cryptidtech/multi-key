@@ -341,6 +341,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[test]
     fn test_ml_kem_fingerprint() {
         for codec in ML_KEM_KEY_CODECS {

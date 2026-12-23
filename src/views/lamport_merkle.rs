@@ -21,9 +21,9 @@ use crate::{
     Multikey, SignView, ThresholdView, VerifyView,
     error::{AttributesError, ConversionsError, SignError, ThresholdError, VerifyError},
     views::lamport::{
-        Blake2b512Digest, Blake2s256Digest, Blake3_256Digest, Sha2_256Digest, Sha2_384Digest,
-        Sha2_512Digest, Sha3_256Digest, Sha3_384Digest, Sha3_512Digest, Shake128Digest,
-        Shake256Digest,
+        Blake2b512Digest, Blake2s256Digest, Blake3_256Digest, Blake3_512Digest, Sha2_256Digest,
+        Sha2_384Digest, Sha2_512Digest, Sha3_256Digest, Sha3_384Digest, Sha3_512Digest,
+        Shake128Digest, Shake256Digest,
     },
 };
 use lamport_signature_plus::{
@@ -34,6 +34,10 @@ use multi_hash::{Multihash, mh};
 use multi_sig::{AttrId as MsAttrId, ViewBuilder, ms};
 use zeroize::Zeroizing;
 
+/// The merkle-wrapper sentinel for a share with no unused leaf keys left;
+/// the view maps it to the structured spent-signing-key error.
+const SPENT_SHARE: &str = "the mt-lamport signing key share is spent";
+
 /// Mt state wire format version byte (lamport_signature_plus 0.5.0).
 const MT_STATE_FORMAT_VERSION: u8 = 1;
 
@@ -41,10 +45,10 @@ const MT_STATE_FORMAT_VERSION: u8 = 1;
 
 mod merkle_wrapper {
     use super::{
-        Blake2b512Digest, Blake2s256Digest, Blake3_256Digest, LamportDigest, MtSignature,
-        MtSigningKey, MtSigningKeyShare, MtVerifyingKey, Sha2_256Digest, Sha2_384Digest,
-        Sha2_512Digest, Sha3_256Digest, Sha3_384Digest, Sha3_512Digest, Shake128Digest,
-        Shake256Digest, Zeroizing, generate_mt_keys,
+        Blake2b512Digest, Blake2s256Digest, Blake3_256Digest, Blake3_512Digest, LamportDigest,
+        MtSignature, MtSigningKey, MtSigningKeyShare, MtVerifyingKey, SPENT_SHARE, Sha2_256Digest,
+        Sha2_384Digest, Sha2_512Digest, Sha3_256Digest, Sha3_384Digest, Sha3_512Digest,
+        Shake128Digest, Shake256Digest, Zeroizing, generate_mt_keys,
     };
 
     pub fn keypair<T: LamportDigest>(depth: u8) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), String> {
@@ -97,10 +101,22 @@ mod merkle_wrapper {
             .collect())
     }
 
-    pub fn share_sign<T: LamportDigest>(share_bytes: &[u8], msg: &[u8]) -> Result<Vec<u8>, String> {
+    /// Produce a signature share at the next leaf. The share state advances
+    /// in place, so the return carries both the `MtSignatureShare` bytes and
+    /// the advanced share state (the caller must persist them; the next call
+    /// signs the next leaf).
+    pub fn share_sign<T: LamportDigest>(
+        share_bytes: &[u8],
+        msg: &[u8],
+    ) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), String> {
         let mut share =
             MtSigningKeyShare::<T>::from_bytes(share_bytes).map_err(|e| e.to_string())?;
-        Ok(share.sign(msg).map_err(|e| e.to_string())?.to_bytes())
+        if share.remaining_signatures() == 0 {
+            return Err(SPENT_SHARE.to_string());
+        }
+        let sig = share.sign(msg).map_err(|e| e.to_string())?;
+        let advanced = Zeroizing::new(share.to_bytes());
+        Ok((sig.to_bytes(), advanced))
     }
 
     macro_rules! variant {
@@ -120,7 +136,10 @@ mod merkle_wrapper {
             pub fn $split(s: &[u8], t: usize, l: usize) -> Result<Vec<Zeroizing<Vec<u8>>>, String> {
                 split::<$digest>(s, t, l)
             }
-            pub fn $share_sign(s: &[u8], m: &[u8]) -> Result<Vec<u8>, String> {
+            pub fn $share_sign(
+                s: &[u8],
+                m: &[u8],
+            ) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), String> {
                 share_sign::<$digest>(s, m)
             }
         };
@@ -208,6 +227,15 @@ mod merkle_wrapper {
         share_sign_blake3_256
     );
     variant!(
+        Blake3_512Digest,
+        keypair_blake3_512,
+        public_from_private_blake3_512,
+        sign_blake3_512,
+        verify_blake3_512,
+        split_blake3_512,
+        share_sign_blake3_512
+    );
+    variant!(
         Shake128Digest,
         keypair_shake_128,
         public_from_private_shake_128,
@@ -239,6 +267,7 @@ fn is_merkle_priv(codec: Codec) -> bool {
             | Codec::LamportMerkleBlake2B512Priv
             | Codec::LamportMerkleBlake2S256Priv
             | Codec::LamportMerkleBlake3256Priv
+            | Codec::LamportMerkleBlake3512Priv
             | Codec::LamportMerkleShake128Priv
             | Codec::LamportMerkleShake256Priv
     )
@@ -256,6 +285,7 @@ fn is_merkle_pub(codec: Codec) -> bool {
             | Codec::LamportMerkleBlake2B512Pub
             | Codec::LamportMerkleBlake2S256Pub
             | Codec::LamportMerkleBlake3256Pub
+            | Codec::LamportMerkleBlake3512Pub
             | Codec::LamportMerkleShake128Pub
             | Codec::LamportMerkleShake256Pub
     )
@@ -273,6 +303,7 @@ fn is_merkle_priv_share(codec: Codec) -> bool {
             | Codec::LamportMerkleBlake2B512PrivShare
             | Codec::LamportMerkleBlake2S256PrivShare
             | Codec::LamportMerkleBlake3256PrivShare
+            | Codec::LamportMerkleBlake3512PrivShare
             | Codec::LamportMerkleShake128PrivShare
             | Codec::LamportMerkleShake256PrivShare
     )
@@ -289,6 +320,7 @@ fn public_codec(codec: Codec) -> Result<Codec, Error> {
         Codec::LamportMerkleBlake2B512Priv => Ok(Codec::LamportMerkleBlake2B512Pub),
         Codec::LamportMerkleBlake2S256Priv => Ok(Codec::LamportMerkleBlake2S256Pub),
         Codec::LamportMerkleBlake3256Priv => Ok(Codec::LamportMerkleBlake3256Pub),
+        Codec::LamportMerkleBlake3512Priv => Ok(Codec::LamportMerkleBlake3512Pub),
         Codec::LamportMerkleShake128Priv => Ok(Codec::LamportMerkleShake128Pub),
         Codec::LamportMerkleShake256Priv => Ok(Codec::LamportMerkleShake256Pub),
         _ => Err(
@@ -297,7 +329,7 @@ fn public_codec(codec: Codec) -> Result<Codec, Error> {
     }
 }
 
-fn sig_codec(codec: Codec) -> Result<Codec, Error> {
+pub(crate) fn sig_codec(codec: Codec) -> Result<Codec, Error> {
     match codec {
         Codec::LamportMerkleSha3256Priv => Ok(Codec::LamportMerkleSha3256Sig),
         Codec::LamportMerkleSha3384Priv => Ok(Codec::LamportMerkleSha3384Sig),
@@ -308,6 +340,7 @@ fn sig_codec(codec: Codec) -> Result<Codec, Error> {
         Codec::LamportMerkleBlake2B512Priv => Ok(Codec::LamportMerkleBlake2B512Sig),
         Codec::LamportMerkleBlake2S256Priv => Ok(Codec::LamportMerkleBlake2S256Sig),
         Codec::LamportMerkleBlake3256Priv => Ok(Codec::LamportMerkleBlake3256Sig),
+        Codec::LamportMerkleBlake3512Priv => Ok(Codec::LamportMerkleBlake3512Sig),
         Codec::LamportMerkleShake128Priv => Ok(Codec::LamportMerkleShake128Sig),
         Codec::LamportMerkleShake256Priv => Ok(Codec::LamportMerkleShake256Sig),
         _ => Err(SignError::NotSigningKey.into()),
@@ -325,13 +358,14 @@ fn priv_share_codec(codec: Codec) -> Result<Codec, Error> {
         Codec::LamportMerkleBlake2B512Priv => Ok(Codec::LamportMerkleBlake2B512PrivShare),
         Codec::LamportMerkleBlake2S256Priv => Ok(Codec::LamportMerkleBlake2S256PrivShare),
         Codec::LamportMerkleBlake3256Priv => Ok(Codec::LamportMerkleBlake3256PrivShare),
+        Codec::LamportMerkleBlake3512Priv => Ok(Codec::LamportMerkleBlake3512PrivShare),
         Codec::LamportMerkleShake128Priv => Ok(Codec::LamportMerkleShake128PrivShare),
         Codec::LamportMerkleShake256Priv => Ok(Codec::LamportMerkleShake256PrivShare),
         _ => Err(ThresholdError::NotASecretKey.into()),
     }
 }
 
-fn share_sig_codec(codec: Codec) -> Result<Codec, Error> {
+pub(crate) fn share_sig_codec(codec: Codec) -> Result<Codec, Error> {
     match codec {
         Codec::LamportMerkleSha3256PrivShare => Ok(Codec::LamportMerkleSha3256SigShare),
         Codec::LamportMerkleSha3384PrivShare => Ok(Codec::LamportMerkleSha3384SigShare),
@@ -342,6 +376,7 @@ fn share_sig_codec(codec: Codec) -> Result<Codec, Error> {
         Codec::LamportMerkleBlake2B512PrivShare => Ok(Codec::LamportMerkleBlake2B512SigShare),
         Codec::LamportMerkleBlake2S256PrivShare => Ok(Codec::LamportMerkleBlake2S256SigShare),
         Codec::LamportMerkleBlake3256PrivShare => Ok(Codec::LamportMerkleBlake3256SigShare),
+        Codec::LamportMerkleBlake3512PrivShare => Ok(Codec::LamportMerkleBlake3512SigShare),
         Codec::LamportMerkleShake128PrivShare => Ok(Codec::LamportMerkleShake128SigShare),
         Codec::LamportMerkleShake256PrivShare => Ok(Codec::LamportMerkleShake256SigShare),
         _ => Err(SignError::NotSigningKey.into()),
@@ -412,6 +447,15 @@ fn state_depth(state: &[u8]) -> Result<u8, Error> {
     Ok(state[1])
 }
 
+/// Whether every one-time leaf of the state at `[version, depth,
+/// next_index, …]` is already consumed: the next leaf index has reached the
+/// tree capacity, so the share or key signs nothing further.
+fn state_is_spent(state: &[u8]) -> Result<bool, Error> {
+    let depth = state_depth(state)?;
+    let next = usize::from(wire_depth_at(state, 2)?);
+    Ok(next >= 1usize << depth)
+}
+
 fn public_from_private(codec: Codec, secret: &[u8]) -> Result<Vec<u8>, Error> {
     match codec {
         Codec::LamportMerkleSha3256Priv => merkle_wrapper::public_from_private_256(secret),
@@ -427,6 +471,7 @@ fn public_from_private(codec: Codec, secret: &[u8]) -> Result<Vec<u8>, Error> {
             merkle_wrapper::public_from_private_blake2s_256(secret)
         }
         Codec::LamportMerkleBlake3256Priv => merkle_wrapper::public_from_private_blake3_256(secret),
+        Codec::LamportMerkleBlake3512Priv => merkle_wrapper::public_from_private_blake3_512(secret),
         Codec::LamportMerkleShake128Priv => merkle_wrapper::public_from_private_shake_128(secret),
         Codec::LamportMerkleShake256Priv => merkle_wrapper::public_from_private_shake_256(secret),
         _ => {
@@ -450,6 +495,7 @@ fn keypair(codec: Codec, depth: u8) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Err
         Codec::LamportMerkleBlake2B512Priv => merkle_wrapper::keypair_blake2b_512(depth),
         Codec::LamportMerkleBlake2S256Priv => merkle_wrapper::keypair_blake2s_256(depth),
         Codec::LamportMerkleBlake3256Priv => merkle_wrapper::keypair_blake3_256(depth),
+        Codec::LamportMerkleBlake3512Priv => merkle_wrapper::keypair_blake3_512(depth),
         Codec::LamportMerkleShake128Priv => merkle_wrapper::keypair_shake_128(depth),
         Codec::LamportMerkleShake256Priv => merkle_wrapper::keypair_shake_256(depth),
         _ => {
@@ -477,6 +523,7 @@ fn sign_bytes(
         Codec::LamportMerkleBlake2B512Priv => merkle_wrapper::sign_blake2b_512(secret, msg),
         Codec::LamportMerkleBlake2S256Priv => merkle_wrapper::sign_blake2s_256(secret, msg),
         Codec::LamportMerkleBlake3256Priv => merkle_wrapper::sign_blake3_256(secret, msg),
+        Codec::LamportMerkleBlake3512Priv => merkle_wrapper::sign_blake3_512(secret, msg),
         Codec::LamportMerkleShake128Priv => merkle_wrapper::sign_shake_128(secret, msg),
         Codec::LamportMerkleShake256Priv => merkle_wrapper::sign_shake_256(secret, msg),
         _ => return Err(SignError::NotSigningKey.into()),
@@ -499,6 +546,7 @@ fn verify_bytes(codec: Codec, pub_bytes: &[u8], sig: &[u8], msg: &[u8]) -> Resul
             merkle_wrapper::verify_blake2s_256(pub_bytes, sig, msg)
         }
         Codec::LamportMerkleBlake3256Pub => merkle_wrapper::verify_blake3_256(pub_bytes, sig, msg),
+        Codec::LamportMerkleBlake3512Pub => merkle_wrapper::verify_blake3_512(pub_bytes, sig, msg),
         Codec::LamportMerkleShake128Pub => merkle_wrapper::verify_shake_128(pub_bytes, sig, msg),
         Codec::LamportMerkleShake256Pub => merkle_wrapper::verify_shake_256(pub_bytes, sig, msg),
         _ => {
@@ -524,6 +572,7 @@ fn split_bytes(
         Codec::LamportMerkleBlake2B512Priv => merkle_wrapper::split_blake2b_512(secret, t, n),
         Codec::LamportMerkleBlake2S256Priv => merkle_wrapper::split_blake2s_256(secret, t, n),
         Codec::LamportMerkleBlake3256Priv => merkle_wrapper::split_blake3_256(secret, t, n),
+        Codec::LamportMerkleBlake3512Priv => merkle_wrapper::split_blake3_512(secret, t, n),
         Codec::LamportMerkleShake128Priv => merkle_wrapper::split_shake_128(secret, t, n),
         Codec::LamportMerkleShake256Priv => merkle_wrapper::split_shake_256(secret, t, n),
         _ => return Err(ThresholdError::NotASecretKey.into()),
@@ -531,7 +580,11 @@ fn split_bytes(
     .map_err(|e| ThresholdError::ShareCombineFailed(e).into())
 }
 
-fn share_sign_bytes(codec: Codec, share: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error> {
+fn share_sign_bytes(
+    codec: Codec,
+    share: &[u8],
+    msg: &[u8],
+) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Error> {
     match codec {
         Codec::LamportMerkleSha3256PrivShare => merkle_wrapper::share_sign_256(share, msg),
         Codec::LamportMerkleSha3384PrivShare => merkle_wrapper::share_sign_384(share, msg),
@@ -546,11 +599,22 @@ fn share_sign_bytes(codec: Codec, share: &[u8], msg: &[u8]) -> Result<Vec<u8>, E
             merkle_wrapper::share_sign_blake2s_256(share, msg)
         }
         Codec::LamportMerkleBlake3256PrivShare => merkle_wrapper::share_sign_blake3_256(share, msg),
+        Codec::LamportMerkleBlake3512PrivShare => merkle_wrapper::share_sign_blake3_512(share, msg),
         Codec::LamportMerkleShake128PrivShare => merkle_wrapper::share_sign_shake_128(share, msg),
         Codec::LamportMerkleShake256PrivShare => merkle_wrapper::share_sign_shake_256(share, msg),
         _ => return Err(SignError::NotSigningKey.into()),
     }
-    .map_err(|e| SignError::SigningFailed(e).into())
+    .map_err(|e| {
+        // The wrapper reports a share with no unused leaf as the spent
+        // sentinel so the caller gets the structured error, not a generic
+        // signing failure.
+        if e == SPENT_SHARE {
+            SignError::SpentSigningKey
+        } else {
+            SignError::SigningFailed(e)
+        }
+        .into()
+    })
 }
 
 pub(crate) struct View<'a> {
@@ -673,11 +737,15 @@ impl<'a> SignView for View<'a> {
             let kd = dispatch_data_view(self.mk)?;
             kd.key_bytes()?
         };
-        // A private-key SHARE signs to a signature SHARE (stateful, but the
-        // share state is not persisted here — combine on the multisig instead);
-        // a full private key signs with its next leaf and MUST be advanced.
+        // A private-key SHARE is itself stateful: it signs its next leaf
+        // (the index its `next_index` carries) and returns the share with the
+        // advanced `next_index`, which the caller MUST persist. A spent share
+        // — one with no unused leaf keys left — is a structured error.
         if is_merkle_priv_share(codec) {
-            let sig = share_sign_bytes(codec, key_bytes.as_slice(), msg)?;
+            if state_is_spent(key_bytes.as_slice())? {
+                return Err(SignError::SpentSigningKey.into());
+            }
+            let (sig, advanced) = share_sign_bytes(codec, key_bytes.as_slice(), msg)?;
             let out_codec = share_sig_codec(codec)?;
             let mut msb = ms::Builder::new(out_codec).with_signature_bytes(&sig);
             if combined {
@@ -686,10 +754,18 @@ impl<'a> SignView for View<'a> {
             let depth = state_depth(key_bytes.as_slice())?;
             let mut sig_ms = msb.try_build()?;
             sig_ms.attributes.insert(MsAttrId::Depth, vec![depth]);
-            return Ok((sig_ms, self.mk.clone()));
+            let advanced_mk = Builder::new(codec)
+                .with_comment(&self.mk.comment)
+                .with_key_bytes(advanced.as_slice())
+                .with_depth(depth)
+                .try_build()?;
+            return Ok((sig_ms, advanced_mk));
         }
         if !is_merkle_priv(codec) {
             return Err(SignError::NotSigningKey.into());
+        }
+        if state_is_spent(key_bytes.as_slice())? {
+            return Err(SignError::SpentSigningKey.into());
         }
         let depth = state_depth(key_bytes.as_slice())?;
         check_depth_attribute(self.mk, depth)?;
@@ -966,6 +1042,11 @@ fn digest_bytes_for(codec: Codec) -> Result<usize, Error> {
         | Codec::LamportMerkleBlake2B512PrivShare
         | Codec::LamportMerkleBlake2B512Sig
         | Codec::LamportMerkleBlake2B512SigShare
+        | Codec::LamportMerkleBlake3512Pub
+        | Codec::LamportMerkleBlake3512Priv
+        | Codec::LamportMerkleBlake3512PrivShare
+        | Codec::LamportMerkleBlake3512Sig
+        | Codec::LamportMerkleBlake3512SigShare
         | Codec::LamportMerkleShake128Pub
         | Codec::LamportMerkleShake128Priv
         | Codec::LamportMerkleShake128PrivShare
@@ -1012,11 +1093,12 @@ const MAX_DECODED_SIZE: usize = crate::mk::MAX_DECODED_SIZE;
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(feature = "slow-tests-riscv")]
     use crate::LAMPORT_MERKLE_KEY_CODECS;
     use crate::ViewBuilder;
     use multi_sig::AttrId as MsAttrId;
+    #[cfg(not(feature = "pqc"))]
     use multi_sig::ViewBuilder as SigViewBuilder;
+    use multi_util::CodecInfo as _;
 
     fn build_priv(codec: Codec, depth: u8) -> Multikey {
         Builder::new_from_random_bytes_with_depth(codec, depth, &mut rand::rng())
@@ -1025,7 +1107,6 @@ mod tests {
             .unwrap()
     }
 
-    #[cfg(feature = "slow-tests-riscv")]
     fn merkle_priv_codecs() -> impl Iterator<Item = Codec> {
         LAMPORT_MERKLE_KEY_CODECS.into_iter().filter(|c| {
             matches!(
@@ -1039,13 +1120,13 @@ mod tests {
                     | Codec::LamportMerkleBlake2B512Priv
                     | Codec::LamportMerkleBlake2S256Priv
                     | Codec::LamportMerkleBlake3256Priv
+                    | Codec::LamportMerkleBlake3512Priv
                     | Codec::LamportMerkleShake128Priv
                     | Codec::LamportMerkleShake256Priv
             )
         })
     }
 
-    #[cfg(feature = "slow-tests-riscv")]
     #[test]
     fn test_merkle_roundtrip_all_digests_depth1() {
         for codec in merkle_priv_codecs() {
@@ -1099,6 +1180,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[test]
     fn test_merkle_sign_rejected_sign_advance_required() {
         let sk = build_priv(Codec::LamportMerkleSha3256Priv, 1);
@@ -1133,6 +1215,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[test]
     fn test_merkle_plain_ctor_stamps_depth() {
         // The plain constructor generates a depth-1 tree and must stamp the
@@ -1169,7 +1252,7 @@ mod tests {
         assert_eq!(av.remaining_signatures().unwrap(), 1);
     }
 
-    #[cfg(feature = "slow-tests-riscv")]
+    #[cfg(not(feature = "pqc"))]
     #[test]
     fn test_merkle_depth3_sha3_256() {
         let sk = build_priv(Codec::LamportMerkleSha3256Priv, 3);
@@ -1228,6 +1311,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[test]
     fn test_merkle_depth_mismatch_rejected() {
         let sk = build_priv(Codec::LamportMerkleSha3256Priv, 2);
@@ -1263,6 +1347,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[test]
     fn test_merkle_threshold_flow() {
         let sk = build_priv(Codec::LamportMerkleSha3256Priv, 1);
@@ -1337,6 +1422,7 @@ mod tests {
             .unwrap();
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[test]
     fn test_merkle_introspection_depth1() {
         let sk = build_priv(Codec::LamportMerkleSha2256Priv, 1);
@@ -1360,6 +1446,7 @@ mod tests {
         assert!(pv.remaining_signatures().is_err());
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[test]
     fn test_merkle_sig_index_absent() {
         let sk = build_priv(Codec::LamportMerkleBlake3256Priv, 1);
@@ -1372,5 +1459,124 @@ mod tests {
         // leaf index travels inside the Mt wire format, not as SigIndex
         assert!(ms.sig_index().is_none());
         let _ = MsAttrId::SigData;
+    }
+
+    /// A merkle-Lamport BLAKE3-512 key signs leaf 0, then leaf 1; a third
+    /// `sign_advance` rejects with the structured spent error.
+    #[test]
+    fn test_merkle_blake3_512_signs_two_leaves_and_rejects_third() {
+        let sk = build_priv(Codec::LamportMerkleBlake3512Priv, 1);
+        let pk = ViewBuilder::new(&sk)
+            .conv()
+            .build()
+            .unwrap()
+            .to_public_key()
+            .unwrap();
+
+        let msg0 = b"blake3-512 leaf zero";
+        let (ms0, advanced0) = ViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(msg0, false, None)
+            .unwrap();
+        assert_eq!(ms0.codec(), Codec::LamportMerkleBlake3512Sig);
+        ViewBuilder::new(&pk)
+            .verify()
+            .build()
+            .unwrap()
+            .verify(&ms0, Some(msg0))
+            .unwrap();
+        let sv0 = ViewBuilder::new(&advanced0).merkle_state().build().unwrap();
+        assert_eq!(sv0.next_index().unwrap(), 1);
+        assert_eq!(sv0.remaining_signatures().unwrap(), 1);
+
+        let msg1 = b"blake3-512 leaf one";
+        let (ms1, advanced1) = ViewBuilder::new(&advanced0)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(msg1, false, None)
+            .unwrap();
+        assert_eq!(ms1.codec(), Codec::LamportMerkleBlake3512Sig);
+        ViewBuilder::new(&pk)
+            .verify()
+            .build()
+            .unwrap()
+            .verify(&ms1, Some(msg1))
+            .unwrap();
+        let sv1 = ViewBuilder::new(&advanced1).merkle_state().build().unwrap();
+        assert_eq!(sv1.next_index().unwrap(), 2);
+        assert_eq!(sv1.remaining_signatures().unwrap(), 0);
+
+        let spent = ViewBuilder::new(&advanced1)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(b"third", false, None)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(spent, Error::Sign(SignError::SpentSigningKey)),
+            "third sign_advance must report a spent signing key, got {spent:?}"
+        );
+    }
+
+    /// Each split share signs its next leaf and returns the share with the
+    /// advanced leaf index: leaf 0, then leaf 1, then a spent error. The
+    /// `merkle_state` view covers full keys only, so the share states are
+    /// inspected through the `state_is_spent` wire parse.
+    #[test]
+    fn test_merkle_share_signs_leaf0_then_leaf1_and_rejects_third() {
+        let sk = build_priv(Codec::LamportMerkleSha3512Priv, 1);
+        let shares = ViewBuilder::new(&sk)
+            .threshold()
+            .build()
+            .unwrap()
+            .split(2, 3)
+            .unwrap();
+        assert_eq!(shares.len(), 3);
+        let holder = shares.first().unwrap().clone();
+        let share_bytes = |mk: &Multikey| {
+            ViewBuilder::new(mk)
+                .data()
+                .build()
+                .unwrap()
+                .key_bytes()
+                .unwrap()
+        };
+        assert!(!state_is_spent(share_bytes(&holder).as_slice()).unwrap());
+
+        let msg0 = b"share leaf zero";
+        let (sig0, advanced0) = ViewBuilder::new(&holder)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(msg0, false, None)
+            .unwrap();
+        assert_eq!(sig0.codec(), Codec::LamportMerkleSha3512SigShare);
+        assert!(!state_is_spent(share_bytes(&advanced0).as_slice()).unwrap());
+
+        let msg1 = b"share leaf one";
+        let (sig1, advanced1) = ViewBuilder::new(&advanced0)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(msg1, false, None)
+            .unwrap();
+        assert_eq!(sig1.codec(), Codec::LamportMerkleSha3512SigShare);
+        assert!(state_is_spent(share_bytes(&advanced1).as_slice()).unwrap());
+
+        let spent = ViewBuilder::new(&advanced1)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(b"third", false, None)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(spent, Error::Sign(SignError::SpentSigningKey)),
+            "third share sign_advance must report a spent signing key, got {spent:?}"
+        );
     }
 }

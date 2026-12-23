@@ -22,7 +22,7 @@
 //! ### Generating a Key Pair
 //!
 //! ```rust
-//! # #[cfg(feature = "curve25519")] {
+//! # #[cfg(all(feature = "curve25519", not(feature = "pqc")))] {
 //! use multi_key::Builder;
 //! use multi_codec::Codec;
 //!
@@ -37,7 +37,7 @@
 //! ### Encoding and Decoding
 //!
 //! ```rust
-//! # #[cfg(feature = "curve25519")] {
+//! # #[cfg(all(feature = "curve25519", not(feature = "pqc")))] {
 //! use multi_key::{Builder, Multikey};
 //! use multi_codec::Codec;
 //!
@@ -68,7 +68,7 @@
 //! `ViewBuilder::new(&mk).cipher(&cipher_key).build()`.
 //!
 //! ```rust
-//! # #[cfg(feature = "curve25519")] {
+//! # #[cfg(all(feature = "curve25519", not(feature = "pqc")))] {
 //! use multi_key::{Builder, ViewBuilder};
 //! use multi_codec::Codec;
 //!
@@ -197,7 +197,7 @@ pub mod mk;
 pub use mk::{
     Builder, EncodedMultikey, FN_DSA_KEY_CODECS, KEY_CODECS, KEY_SHARE_CODECS, MAX_ATTRIBUTES,
     MAX_DECODED_SIZE, ML_DSA_KEY_CODECS, ML_KEM_KEY_CODECS, Multikey, SLH_DSA_KEY_CODECS,
-    X25519_KEY_CODECS,
+    X25519_KEY_CODECS, signature_codec,
 };
 #[cfg(feature = "lamport")]
 pub use mk::{LAMPORT_MERKLE_KEY_CODECS, LAMPORT_MERKLE_KEY_SHARE_CODECS};
@@ -219,7 +219,7 @@ pub mod serde;
 /// Commonly used items
 ///
 /// ```
-/// # #[cfg(feature = "curve25519")] {
+/// # #[cfg(all(feature = "curve25519", not(feature = "pqc")))] {
 /// use multi_key::prelude::*;
 ///
 /// let mut rng = rand::rng();

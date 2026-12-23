@@ -72,6 +72,7 @@ use crate::{
     KdfAttrView, KdfView, MerkleStateView, Multikey, OpenView, SealView, SignView,
     ThresholdAttrView, ThresholdDisclosureView, ThresholdKeyView, ThresholdView, VerifyView,
     error::{AttributesError, CipherError, ConversionsError, KdfError, SealError},
+    mk::pqc_gate,
     views::threshold_meta,
 };
 use multi_codec::Codec;
@@ -105,6 +106,7 @@ pub(crate) fn public_form(mk: &Multikey) -> Result<std::borrow::Cow<'_, Multikey
 
 /// Builds the basic-attributes view for the viewed Multikey.
 pub(crate) fn dispatch_attr_view<'a>(mk: &'a Multikey) -> Result<Box<dyn AttrView + 'a>, Error> {
+    pqc_gate(mk.codec)?;
     match mk.codec {
         #[cfg(feature = "bls12-381")]
         Codec::Bls12381G1PrivShare
@@ -261,8 +263,11 @@ pub(crate) fn dispatch_attr_view<'a>(mk: &'a Multikey) -> Result<Box<dyn AttrVie
         | Codec::Rsa4096Priv => Ok(Box::new(rsa::View::try_from(mk)?)),
         #[cfg(feature = "lamport")]
         Codec::LamportSha3256Pub
+        | Codec::LamportBlake3512Pub
         | Codec::LamportSha3256Priv
+        | Codec::LamportBlake3512Priv
         | Codec::LamportSha3256PrivShare
+        | Codec::LamportBlake3512PrivShare
         | Codec::LamportSha3384Pub
         | Codec::LamportSha3384Priv
         | Codec::LamportSha3384PrivShare
@@ -295,8 +300,11 @@ pub(crate) fn dispatch_attr_view<'a>(mk: &'a Multikey) -> Result<Box<dyn AttrVie
         | Codec::LamportShake256PrivShare => Ok(Box::new(lamport::View::try_from(mk)?)),
         #[cfg(feature = "lamport")]
         Codec::LamportMerkleSha3256Pub
+        | Codec::LamportMerkleBlake3512Pub
         | Codec::LamportMerkleSha3256Priv
+        | Codec::LamportMerkleBlake3512Priv
         | Codec::LamportMerkleSha3256PrivShare
+        | Codec::LamportMerkleBlake3512PrivShare
         | Codec::LamportMerkleSha3384Pub
         | Codec::LamportMerkleSha3384Priv
         | Codec::LamportMerkleSha3384PrivShare
@@ -356,6 +364,7 @@ pub(crate) fn dispatch_cipher_attr_view<'a>(
 }
 /// Builds the key-data view for the viewed Multikey.
 pub(crate) fn dispatch_data_view<'a>(mk: &'a Multikey) -> Result<Box<dyn DataView + 'a>, Error> {
+    pqc_gate(mk.codec)?;
     match mk.codec {
         #[cfg(feature = "bls12-381")]
         Codec::Bls12381G1PrivShare
@@ -512,8 +521,11 @@ pub(crate) fn dispatch_data_view<'a>(mk: &'a Multikey) -> Result<Box<dyn DataVie
         | Codec::Rsa4096Priv => Ok(Box::new(rsa::View::try_from(mk)?)),
         #[cfg(feature = "lamport")]
         Codec::LamportSha3256Pub
+        | Codec::LamportBlake3512Pub
         | Codec::LamportSha3256Priv
+        | Codec::LamportBlake3512Priv
         | Codec::LamportSha3256PrivShare
+        | Codec::LamportBlake3512PrivShare
         | Codec::LamportSha3384Pub
         | Codec::LamportSha3384Priv
         | Codec::LamportSha3384PrivShare
@@ -546,8 +558,11 @@ pub(crate) fn dispatch_data_view<'a>(mk: &'a Multikey) -> Result<Box<dyn DataVie
         | Codec::LamportShake256PrivShare => Ok(Box::new(lamport::View::try_from(mk)?)),
         #[cfg(feature = "lamport")]
         Codec::LamportMerkleSha3256Pub
+        | Codec::LamportMerkleBlake3512Pub
         | Codec::LamportMerkleSha3256Priv
+        | Codec::LamportMerkleBlake3512Priv
         | Codec::LamportMerkleSha3256PrivShare
+        | Codec::LamportMerkleBlake3512PrivShare
         | Codec::LamportMerkleSha3384Pub
         | Codec::LamportMerkleSha3384Priv
         | Codec::LamportMerkleSha3384PrivShare
@@ -609,6 +624,7 @@ pub(crate) fn dispatch_kdf_attr_view<'a>(
 pub(crate) fn dispatch_threshold_attr_view<'a>(
     mk: &'a Multikey,
 ) -> Result<Box<dyn ThresholdAttrView + 'a>, Error> {
+    pqc_gate(mk.codec)?;
     match mk.codec {
         #[cfg(feature = "bls12-381")]
         Codec::Bls12381G1PrivShare
@@ -661,6 +677,7 @@ pub(crate) fn dispatch_cipher_view<'a>(
 }
 /// Builds the key-conversion view for the viewed Multikey.
 pub(crate) fn dispatch_conv_view<'a>(mk: &'a Multikey) -> Result<Box<dyn ConvView + 'a>, Error> {
+    pqc_gate(mk.codec)?;
     match mk.codec {
         #[cfg(feature = "bls12-381")]
         Codec::Bls12381G1PrivShare
@@ -815,8 +832,11 @@ pub(crate) fn dispatch_conv_view<'a>(mk: &'a Multikey) -> Result<Box<dyn ConvVie
         | Codec::Rsa4096Priv => Ok(Box::new(rsa::View::try_from(mk)?)),
         #[cfg(feature = "lamport")]
         Codec::LamportSha3256Pub
+        | Codec::LamportBlake3512Pub
         | Codec::LamportSha3256Priv
+        | Codec::LamportBlake3512Priv
         | Codec::LamportSha3256PrivShare
+        | Codec::LamportBlake3512PrivShare
         | Codec::LamportSha3384Pub
         | Codec::LamportSha3384Priv
         | Codec::LamportSha3384PrivShare
@@ -849,8 +869,11 @@ pub(crate) fn dispatch_conv_view<'a>(mk: &'a Multikey) -> Result<Box<dyn ConvVie
         | Codec::LamportShake256PrivShare => Ok(Box::new(lamport::View::try_from(mk)?)),
         #[cfg(feature = "lamport")]
         Codec::LamportMerkleSha3256Pub
+        | Codec::LamportMerkleBlake3512Pub
         | Codec::LamportMerkleSha3256Priv
+        | Codec::LamportMerkleBlake3512Priv
         | Codec::LamportMerkleSha3256PrivShare
+        | Codec::LamportMerkleBlake3512PrivShare
         | Codec::LamportMerkleSha3384Pub
         | Codec::LamportMerkleSha3384Priv
         | Codec::LamportMerkleSha3384PrivShare
@@ -897,6 +920,7 @@ pub(crate) fn dispatch_conv_view<'a>(mk: &'a Multikey) -> Result<Box<dyn ConvVie
 pub(crate) fn dispatch_fingerprint_view<'a>(
     mk: &'a Multikey,
 ) -> Result<Box<dyn FingerprintView + 'a>, Error> {
+    pqc_gate(mk.codec)?;
     match mk.codec {
         #[cfg(feature = "bls12-381")]
         Codec::Bls12381G1PrivShare
@@ -1053,8 +1077,11 @@ pub(crate) fn dispatch_fingerprint_view<'a>(
         | Codec::Rsa4096Priv => Ok(Box::new(rsa::View::try_from(mk)?)),
         #[cfg(feature = "lamport")]
         Codec::LamportSha3256Pub
+        | Codec::LamportBlake3512Pub
         | Codec::LamportSha3256Priv
+        | Codec::LamportBlake3512Priv
         | Codec::LamportSha3256PrivShare
+        | Codec::LamportBlake3512PrivShare
         | Codec::LamportSha3384Pub
         | Codec::LamportSha3384Priv
         | Codec::LamportSha3384PrivShare
@@ -1087,8 +1114,11 @@ pub(crate) fn dispatch_fingerprint_view<'a>(
         | Codec::LamportShake256PrivShare => Ok(Box::new(lamport::View::try_from(mk)?)),
         #[cfg(feature = "lamport")]
         Codec::LamportMerkleSha3256Pub
+        | Codec::LamportMerkleBlake3512Pub
         | Codec::LamportMerkleSha3256Priv
+        | Codec::LamportMerkleBlake3512Priv
         | Codec::LamportMerkleSha3256PrivShare
+        | Codec::LamportMerkleBlake3512PrivShare
         | Codec::LamportMerkleSha3384Pub
         | Codec::LamportMerkleSha3384Priv
         | Codec::LamportMerkleSha3384PrivShare
@@ -1146,6 +1176,7 @@ pub(crate) fn dispatch_kdf_view<'a>(
 }
 /// Builds the seal view for the viewed Multikey.
 pub(crate) fn dispatch_seal_view<'a>(mk: &'a Multikey) -> Result<Box<dyn SealView + 'a>, Error> {
+    pqc_gate(mk.codec)?;
     match mk.codec {
         #[cfg(feature = "bls12-381")]
         Codec::Bls12381G1Pub
@@ -1227,6 +1258,7 @@ pub(crate) fn dispatch_seal_view<'a>(mk: &'a Multikey) -> Result<Box<dyn SealVie
 }
 /// Builds the open view for the viewed Multikey.
 pub(crate) fn dispatch_open_view<'a>(mk: &'a Multikey) -> Result<Box<dyn OpenView + 'a>, Error> {
+    pqc_gate(mk.codec)?;
     match mk.codec {
         #[cfg(feature = "bls12-381")]
         Codec::Bls12381G1Pub
@@ -1308,6 +1340,7 @@ pub(crate) fn dispatch_open_view<'a>(mk: &'a Multikey) -> Result<Box<dyn OpenVie
 }
 /// Builds the signature view for the viewed Multikey.
 pub(crate) fn dispatch_sign_view<'a>(mk: &'a Multikey) -> Result<Box<dyn SignView + 'a>, Error> {
+    pqc_gate(mk.codec)?;
     match mk.codec {
         #[cfg(feature = "bls12-381")]
         Codec::Bls12381G1PrivShare
@@ -1407,8 +1440,11 @@ pub(crate) fn dispatch_sign_view<'a>(mk: &'a Multikey) -> Result<Box<dyn SignVie
         | Codec::Rsa4096Priv => Ok(Box::new(rsa::View::try_from(mk)?)),
         #[cfg(feature = "lamport")]
         Codec::LamportSha3256Pub
+        | Codec::LamportBlake3512Pub
         | Codec::LamportSha3256Priv
+        | Codec::LamportBlake3512Priv
         | Codec::LamportSha3256PrivShare
+        | Codec::LamportBlake3512PrivShare
         | Codec::LamportSha3384Pub
         | Codec::LamportSha3384Priv
         | Codec::LamportSha3384PrivShare
@@ -1441,8 +1477,11 @@ pub(crate) fn dispatch_sign_view<'a>(mk: &'a Multikey) -> Result<Box<dyn SignVie
         | Codec::LamportShake256PrivShare => Ok(Box::new(lamport::View::try_from(mk)?)),
         #[cfg(feature = "lamport")]
         Codec::LamportMerkleSha3256Pub
+        | Codec::LamportMerkleBlake3512Pub
         | Codec::LamportMerkleSha3256Priv
+        | Codec::LamportMerkleBlake3512Priv
         | Codec::LamportMerkleSha3256PrivShare
+        | Codec::LamportMerkleBlake3512PrivShare
         | Codec::LamportMerkleSha3384Pub
         | Codec::LamportMerkleSha3384Priv
         | Codec::LamportMerkleSha3384PrivShare
@@ -1491,6 +1530,7 @@ pub(crate) fn dispatch_sign_view<'a>(mk: &'a Multikey) -> Result<Box<dyn SignVie
 pub(crate) fn dispatch_threshold_view<'a>(
     mk: &'a Multikey,
 ) -> Result<Box<dyn ThresholdView + 'a>, Error> {
+    pqc_gate(mk.codec)?;
     match mk.codec {
         #[cfg(feature = "bls12-381")]
         Codec::Bls12381G1Priv | Codec::Bls12381G2Priv => {
@@ -1498,8 +1538,11 @@ pub(crate) fn dispatch_threshold_view<'a>(
         }
         #[cfg(feature = "lamport")]
         Codec::LamportSha3256Pub
+        | Codec::LamportBlake3512Pub
         | Codec::LamportSha3256Priv
+        | Codec::LamportBlake3512Priv
         | Codec::LamportSha3256PrivShare
+        | Codec::LamportBlake3512PrivShare
         | Codec::LamportSha3384Pub
         | Codec::LamportSha3384Priv
         | Codec::LamportSha3384PrivShare
@@ -1532,8 +1575,11 @@ pub(crate) fn dispatch_threshold_view<'a>(
         | Codec::LamportShake256PrivShare => Ok(Box::new(lamport::View::try_from(mk)?)),
         #[cfg(feature = "lamport")]
         Codec::LamportMerkleSha3256Pub
+        | Codec::LamportMerkleBlake3512Pub
         | Codec::LamportMerkleSha3256Priv
+        | Codec::LamportMerkleBlake3512Priv
         | Codec::LamportMerkleSha3256PrivShare
+        | Codec::LamportMerkleBlake3512PrivShare
         | Codec::LamportMerkleSha3384Pub
         | Codec::LamportMerkleSha3384Priv
         | Codec::LamportMerkleSha3384PrivShare
@@ -1573,6 +1619,7 @@ pub(crate) fn dispatch_threshold_view<'a>(
 pub(crate) fn dispatch_verify_view<'a>(
     mk: &'a Multikey,
 ) -> Result<Box<dyn VerifyView + 'a>, Error> {
+    pqc_gate(mk.codec)?;
     match mk.codec {
         #[cfg(feature = "bls12-381")]
         Codec::Bls12381G1PrivShare
@@ -1672,8 +1719,11 @@ pub(crate) fn dispatch_verify_view<'a>(
         | Codec::Rsa4096Priv => Ok(Box::new(rsa::View::try_from(mk)?)),
         #[cfg(feature = "lamport")]
         Codec::LamportSha3256Pub
+        | Codec::LamportBlake3512Pub
         | Codec::LamportSha3256Priv
+        | Codec::LamportBlake3512Priv
         | Codec::LamportSha3256PrivShare
+        | Codec::LamportBlake3512PrivShare
         | Codec::LamportSha3384Pub
         | Codec::LamportSha3384Priv
         | Codec::LamportSha3384PrivShare
@@ -1706,8 +1756,11 @@ pub(crate) fn dispatch_verify_view<'a>(
         | Codec::LamportShake256PrivShare => Ok(Box::new(lamport::View::try_from(mk)?)),
         #[cfg(feature = "lamport")]
         Codec::LamportMerkleSha3256Pub
+        | Codec::LamportMerkleBlake3512Pub
         | Codec::LamportMerkleSha3256Priv
+        | Codec::LamportMerkleBlake3512Priv
         | Codec::LamportMerkleSha3256PrivShare
+        | Codec::LamportMerkleBlake3512PrivShare
         | Codec::LamportMerkleSha3384Pub
         | Codec::LamportMerkleSha3384Priv
         | Codec::LamportMerkleSha3384PrivShare
@@ -1765,10 +1818,13 @@ pub(crate) fn dispatch_disclosure_view<'a>(
 pub(crate) fn dispatch_merkle_state_view<'a>(
     mk: &'a Multikey,
 ) -> Result<Box<dyn MerkleStateView + 'a>, Error> {
+    pqc_gate(mk.codec)?;
     match mk.codec {
         #[cfg(feature = "lamport")]
         Codec::LamportMerkleSha3256Pub
+        | Codec::LamportMerkleBlake3512Pub
         | Codec::LamportMerkleSha3256Priv
+        | Codec::LamportMerkleBlake3512Priv
         | Codec::LamportMerkleSha3384Pub
         | Codec::LamportMerkleSha3384Priv
         | Codec::LamportMerkleSha3512Pub

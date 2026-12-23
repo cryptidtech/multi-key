@@ -516,13 +516,12 @@ Each algorithm and curve is its own feature, so you compile in only the key type
 | `p256` | yes | NIST P-256 |
 | `p384` | yes | NIST P-384 |
 | `p521` | yes | NIST P-521 |
+| `pqc` | no | The post-quantum-first profile: rejects the classical schemes, the classical+PQ hybrids, the 256-bit Lamport rows, and XMSS on key generation and view dispatch; the post-quantum schemes and the 384/512-bit hash-based keys stay |
 | `rsa` | yes | RSA |
 | `secp256k1` | yes | secp256k1 |
 | `serde` | yes | Serde serialization for `Multikey`, `Nonce`, and the payload values; it needs exactly one of `multiformats` and `vbare` |
 | `slh-dsa` | yes | SLH-DSA (FIPS 205) |
 | `slow-tests` | no | Runs the tests the native test run holds out to stay on budget (SLH-DSA, Classic McEliece, XMSS). Enable to run the full suite |
-| `slow-tests-aarch64` | no | Holds out aarch64 test-run tests if the emulated run reaches its budget. Currently empty because the aarch64 run fits its budget with no test held out |
-| `slow-tests-riscv` | no | Holds out the tests that exceed the riscv64 emulated-run budget (FrodoKEM, RSA, bcrypt key encryption, Lamport-Merkle, MAYO5, sntrup Prime, X25519-FrodoKEM640). Enable to run the full emulated suite |
 | `sntrup` | yes | Streamlined NTRU Prime |
 | `threshold` | yes | Key splitting (`keysplit`) and the threshold marker attributes (`elliptic-curve`, `vsss-rs`) |
 | `vbare` | no | The sealed VBARE wire form: `seal` and `open` on `Multikey`, `Nonce`, and the payload values, and the `serde` pass over it |
@@ -531,7 +530,7 @@ Each algorithm and curve is its own feature, so you compile in only the key type
 
 ## Upgrading from 2.x
 
-3.0 replaces the always-on crypto dependencies with one feature per algorithm or curve. The default build has every feature except `deprecated`, `legacy_chacha20_fallback`, `slow-tests`, `slow-tests-aarch64`, `slow-tests-riscv`, and `wasm`, so `multi-key = "3"` has the same key types as 2.x.
+3.0 replaces the always-on crypto dependencies with one feature per algorithm or curve. The default build has every feature except `deprecated`, `legacy_chacha20_fallback`, and `wasm`, so `multi-key = "3"` has the same key types as 2.x.
 
 - If you used `default-features = false` only to drop serde, add back the algorithms you use, e.g. `features = ["curve25519", "ml-dsa"]`, plus `threshold`, `lamport`, or `xmss` if you used those. A hybrid needs every feature it combines.
 - Creating, converting, or viewing a key whose feature is off returns an `UnsupportedCodec` error (`UnsupportedAlgorithm` for SSH conversion, `SealError::NotEncryptionKey` for the seal and open views).

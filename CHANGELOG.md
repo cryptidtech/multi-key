@@ -5,6 +5,34 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.0] - 2026-12-22
+
+### Security
+
+- XMSS keys refuse to sign through the plain `sign` view with `Error::UnsupportedAlgorithm`: a plain signature consumes a one-time hash-tree leaf without returning the advanced secret key the next signature builds on, so a consecutive plain call would reuse a consumed leaf. `sign_advance` — which returns the signature together with the advanced key to persist — is the only signing path the crate accepts for XMSS keys.
+
+### Fixed
+
+- A key-split share of a merkle-Lamport key keeps its leaf state across signatures: `sign_advance` of the `sign` view returns the signature together with the advanced share, whose wire format carries the next leaf index, so a holder that persists the returned share signs leaf 0, then leaf 1. A fully consumed share — with no unused leaf keys left — is accepted by `new_from_*` for round tripping and fails the next `sign_advance` with the new `SignError::SpentSigningKey` instead of operating on a stale state.
+
+### Added
+
+- BLAKE3-512 Lamport and merkle-Lamport rows: the key, share, and signature codecs `lamport-blake3-512-pub` `0x1a1f`, `-priv` `0x1a2f`, `-priv-share` `0x1a3f`, `-sig` `0x1a4f`, `-sig-share` `0x1a5f`, and `lamport-merkle-blake3-512-pub` `0x1a6f`, `-priv` `0x1a7f`, `-priv-share` `0x1a8f`, `-sig` `0x1a9f`, `-sig-share` `0x1aaf`. The rows ride every key-generation, sign, verify, conversion, and threshold path the other digest rows ride.
+- The `pqc` post-quantum build profile, mirroring the `multi-sig` `pqc` gate. With the feature, key generation is rejected for every excluded codec and every view dispatch builds only through the `pqc_gate`. The profile excludes the classical schemes (Ed25519, X25519, secp256k1, BLS12-381 with its key shares, the NIST prime curves, and RSA), every classical+PQ hybrid, the 256-bit Lamport and merkle-Lamport rows (SHA-3-256, SHA2-256, BLAKE2s-256, BLAKE3-256, SHAKE128), and every XMSS row. Excluded codecs answer with `AttributesError::UnsupportedCodec`. The post-quantum schemes and the 384/512-bit hash-based Lamport and merkle-Lamport rows stay in the profile. The feature forwards to the `pqc` features of `multi-hash` and `multi-sig`.
+- `signature_codec(&Multikey) -> Result<Codec, Error>`, exported from the crate root: it maps a signing key to the signature codec the crate's sign views produce for it, from the per-view codec helpers (XMSS MSIG, the Lamport and merkle-Lamport signature and share-signature codecs, the NIST curve MSIG codecs) and the direct arms (Ed25519 → `eddsa-msig`, X25519 → `xeddsa-msig`, secp256k1 → `es256k-msig`, the BLS12-381 codecs, RSA → `rs256-msig`, the FN-DSA, ML-DSA, MAYO, and SLH-DSA schemes, and the seven signing hybrids). A key that cannot sign, such as a KEM key, answers with `SignError::NotSigningKey`.
+
+### Removed
+
+- The `slow-tests-riscv` and `slow-tests-aarch64` emulated-budget test features and `docs/ci-test-budget.md`: the eleven held-out tests — the FrodoKEM, RSA, and bcrypt key encryption round trips and the Lamport-Merkle, MAYO5, sntrup Prime, and X25519-FrodoKEM640 round trips — run in the plain native test run like every other test.
+
+### Dependencies
+
+- Raised `multi-codec` from 4.1 to 4.2, `multi-hash` from 5.0 to 5.1, and `multi-sig` from 4.0 to 4.1.
+
+### CI
+
+- The workflow runs the MSRV check, formatting, clippy `-D warnings`, the builds, and the tests under the new `PQC` feature set (`pqc` on top of the default feature list) through the new `pqc` job, and the audit job waits for it.
+
 ## [4.0.1] - 2026-12-21
 
 ### Changed
