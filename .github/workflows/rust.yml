@@ -12,10 +12,13 @@ env:
   # The serde traits take exactly one wire form, so the crate cannot build
   # with --all-features. Each step runs once per valid feature set:
   # MULTIFORMATS is the default build, VBARE swaps the varint form for the
-  # sealed form, and BOTH_FORMS carries both forms without serde.
+  # sealed form, BOTH_FORMS carries both forms without serde, and PQC is the
+  # default build under the `pqc` profile, which rejects the classical
+  # schemes on key generation and view dispatch.
   MULTIFORMATS: --features bcrypt,bls12-381,chacha20,curve25519,fn-dsa,frodokem,lamport,mayo,ml-dsa,ml-kem,p256,p384,p521,rsa,secp256k1,slh-dsa,sntrup,threshold,xmss,deprecated,legacy_chacha20_fallback,wasm
   VBARE: --no-default-features --features std,serde,vbare,bcrypt,bls12-381,chacha20,curve25519,fn-dsa,frodokem,lamport,mayo,ml-dsa,ml-kem,p256,p384,p521,rsa,secp256k1,slh-dsa,sntrup,threshold,xmss,deprecated,legacy_chacha20_fallback,wasm
   BOTH_FORMS: --no-default-features --features std,multiformats,vbare,bcrypt,bls12-381,chacha20,curve25519,fn-dsa,frodokem,lamport,mayo,ml-dsa,ml-kem,p256,p384,p521,rsa,secp256k1,slh-dsa,sntrup,threshold,xmss,deprecated,legacy_chacha20_fallback,wasm
+  PQC: --features bcrypt,bls12-381,chacha20,curve25519,fn-dsa,frodokem,lamport,mayo,ml-dsa,ml-kem,p256,p384,p521,pqc,rsa,secp256k1,slh-dsa,sntrup,threshold,xmss,deprecated,legacy_chacha20_fallback,wasm
 
 jobs:
   msrv:
@@ -89,6 +92,31 @@ jobs:
         if: matrix.run-tests
         run: cargo +${{ matrix.rust }} test --verbose $BOTH_FORMS --test cross_form_tests --target ${{ matrix.target }}
 
+  # The `pqc` profile rejects the classical schemes and the 256-bit
+  # Lamport rows on key generation and view dispatch; the classical
+  # features stay enabled so the rejections are exercised.
+  pqc:
+    needs: msrv
+    name: Build PQ profile
+    runs-on: [self-hosted, linux, x64]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check Code Format
+        run: cargo fmt --all -- --check
+
+      - name: Code Lint
+        run: cargo clippy --all-targets $PQC -- -D warnings
+
+      - name: Run tests
+        run: cargo test --verbose $PQC
+
   build_macos:
     needs: msrv
     name: Build macOS
@@ -148,7 +176,7 @@ jobs:
         run: cargo +${{ matrix.rust }} test --verbose $BOTH_FORMS --test cross_form_tests --target ${{ matrix.target }}
 
   audit:
-    needs: [build_linux, build_macos]
+    needs: [build_linux, build_macos, pqc]
     name: Security Audit
     runs-on: [self-hosted, linux, x64]
 

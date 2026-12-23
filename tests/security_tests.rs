@@ -92,7 +92,8 @@ fn test_private_key_zeroization() {
     feature = "bcrypt",
     feature = "chacha20",
     feature = "curve25519",
-    not(feature = "legacy_chacha20_fallback")
+    not(feature = "legacy_chacha20_fallback"),
+    not(feature = "pqc")
 ))]
 #[test]
 fn test_chacha20_aead_tamper_rejected() {
@@ -174,7 +175,8 @@ fn test_chacha20_aead_tamper_rejected() {
     feature = "bcrypt",
     feature = "chacha20",
     feature = "curve25519",
-    feature = "legacy_chacha20_fallback"
+    feature = "legacy_chacha20_fallback",
+    not(feature = "pqc")
 ))]
 #[test]
 fn test_chacha20_legacy_fallback_downgrades_on_tamper() {

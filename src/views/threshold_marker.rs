@@ -412,7 +412,7 @@ pub fn verify_marker(mk: &Multikey, verifier_pubkey: &Multikey) -> Result<(), Er
         .map_err(|_| AttributesError::ThresholdMarkerSigInvalid.into())
 }
 
-#[cfg(all(test, feature = "bls12-381"))]
+#[cfg(all(test, feature = "bls12-381", not(feature = "pqc")))]
 mod tests {
     use super::*;
     use crate::{Builder, ViewBuilder};

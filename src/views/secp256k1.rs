@@ -501,7 +501,7 @@ impl<'a> OpenView for View<'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "pqc")))]
 mod ecies_tests {
     use super::*;
     use crate::ViewBuilder;

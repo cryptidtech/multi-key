@@ -11,12 +11,20 @@
 use multi_base::Base;
 use multi_codec::Codec;
 use multi_trait::Null;
+#[cfg(not(feature = "pqc"))]
 use multi_util::BaseEncoded;
 use serde_test::{Configure, Token, assert_tokens};
 
-use multi_key::{Builder, EncodedMultikey, Multikey, ViewBuilder, cipher, kdf, nonce};
+use multi_key::{Builder, EncodedMultikey, Multikey, nonce};
+#[cfg(not(feature = "pqc"))]
+use multi_key::{ViewBuilder, cipher, kdf};
 
-#[cfg(all(feature = "bcrypt", feature = "curve25519", feature = "chacha20"))]
+#[cfg(all(
+    feature = "bcrypt",
+    feature = "curve25519",
+    feature = "chacha20",
+    not(feature = "pqc")
+))]
 fn encrypted_secret_key() -> Multikey {
     let bytes =
         hex::decode("7e48467029ffb9f6282b56e9ce131cead6e4bd061a3500697c57ac7034cf86f2").unwrap();
@@ -55,7 +63,12 @@ fn encrypted_secret_key() -> Multikey {
 }
 
 /// an encrypted secret key carries the readable struct through serde
-#[cfg(all(feature = "bcrypt", feature = "curve25519", feature = "chacha20"))]
+#[cfg(all(
+    feature = "bcrypt",
+    feature = "curve25519",
+    feature = "chacha20",
+    not(feature = "pqc")
+))]
 #[test]
 fn test_serde_encrypted_secret_key_readable() {
     // the plain key carries the key data the data view reads
@@ -94,7 +107,12 @@ fn test_serde_encrypted_secret_key_readable() {
 /// an encrypted secret key passes through a plain binary and a readable
 /// format (the readable pass carries the struct, the binary pass the wire
 /// of the build)
-#[cfg(all(feature = "bcrypt", feature = "curve25519", feature = "chacha20"))]
+#[cfg(all(
+    feature = "bcrypt",
+    feature = "curve25519",
+    feature = "chacha20",
+    not(feature = "pqc")
+))]
 #[test]
 fn test_serde_encrypted_secret_key_json() {
     let mk2 = encrypted_secret_key();
@@ -113,7 +131,12 @@ fn test_serde_encrypted_secret_key_json() {
 
 /// an encrypted BLS secret key share carries a readable format through
 /// serde
-#[cfg(all(feature = "bcrypt", feature = "bls12-381", feature = "chacha20"))]
+#[cfg(all(
+    feature = "bcrypt",
+    feature = "bls12-381",
+    feature = "chacha20",
+    not(feature = "pqc")
+))]
 #[test]
 fn test_serde_encrypted_bls_secret_key_share_json() {
     /*
@@ -178,7 +201,12 @@ fn test_serde_encrypted_bls_secret_key_share_json() {
 
 /// an encrypted secret key decrypts back to the exact plaintext, and the
 /// ciphertext carries the 16-byte Poly1305 tag of the AEAD path
-#[cfg(all(feature = "bcrypt", feature = "curve25519", feature = "chacha20"))]
+#[cfg(all(
+    feature = "bcrypt",
+    feature = "curve25519",
+    feature = "chacha20",
+    not(feature = "pqc")
+))]
 #[test]
 fn test_chacha20_aead_roundtrip() {
     // A secret key encrypted with ChaCha20Poly1305 must decrypt back to the
@@ -279,7 +307,7 @@ fn test_serde_encoded_string() {
 
 /// the human-readable form of a non-threshold key stays the name-readable
 /// struct, byte for byte
-#[cfg(feature = "curve25519")]
+#[cfg(all(feature = "curve25519", not(feature = "pqc")))]
 #[test]
 fn test_serde_readable() {
     let bytes =
@@ -320,7 +348,7 @@ fn test_serde_readable() {
 }
 
 /// the encoded form parses exactly through its string
-#[cfg(feature = "curve25519")]
+#[cfg(all(feature = "curve25519", not(feature = "pqc")))]
 #[test]
 fn test_encoded_public_key() {
     let bytes =

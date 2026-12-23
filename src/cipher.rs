@@ -79,7 +79,13 @@ impl Builder {
     }
 }
 
-#[cfg(all(test, feature = "bcrypt", feature = "chacha20", feature = "curve25519"))]
+#[cfg(all(
+    test,
+    feature = "bcrypt",
+    feature = "chacha20",
+    feature = "curve25519",
+    not(feature = "pqc")
+))]
 mod tests {
     use super::*;
     use crate::{ViewBuilder, kdf, mk};

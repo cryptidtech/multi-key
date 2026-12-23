@@ -9,7 +9,7 @@
 //! The three steps for a standard key:
 //!
 //! ```
-//! # #[cfg(feature = "curve25519")] {
+//! # #[cfg(all(feature = "curve25519", not(feature = "pqc")))] {
 //! use multi_codec::Codec;
 //! use multi_key::{Builder, ViewBuilder};
 //!
@@ -1235,7 +1235,7 @@ mod tests {
         feature = "secp256k1"
     ))]
     use crate::KEY_CODECS;
-    #[cfg(feature = "curve25519")]
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
     use crate::ThresholdDisclosure;
     use crate::{AttrId, Builder};
     use multi_sig::Multisig;
@@ -1277,7 +1277,7 @@ mod tests {
         Multikey::try_from(bytes.as_ref()).unwrap()
     }
 
-    #[cfg(feature = "curve25519")]
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
     fn ed25519_key() -> Multikey {
         let mut rng = rand::rng();
         Builder::new_from_random_bytes(Codec::Ed25519Priv, &mut rng)
@@ -1286,7 +1286,7 @@ mod tests {
             .unwrap()
     }
 
-    #[cfg(all(feature = "chacha20", feature = "curve25519"))]
+    #[cfg(all(feature = "chacha20", feature = "curve25519", not(feature = "pqc")))]
     fn chacha_key() -> Multikey {
         let mut mk = Builder::new(Codec::Chacha20Poly1305)
             .with_key_bytes("chacha-key-material-32-bytes-x")
@@ -1355,9 +1355,9 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "curve25519")]
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
     struct NoDisclosure;
-    #[cfg(feature = "curve25519")]
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
     impl ThresholdDisclosureView for NoDisclosure {
         fn disclosure_mode(&self) -> Result<ThresholdDisclosure, Error> {
             Err(Error::UnsupportedAlgorithm(
@@ -1381,18 +1381,18 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "chacha20", feature = "curve25519"))]
+    #[cfg(all(feature = "chacha20", feature = "curve25519", not(feature = "pqc")))]
     struct NoSeal;
-    #[cfg(all(feature = "chacha20", feature = "curve25519"))]
+    #[cfg(all(feature = "chacha20", feature = "curve25519", not(feature = "pqc")))]
     impl SealView for NoSeal {
         fn seal(&self, _: &[u8], _: Codec, _: &[u8]) -> Result<(Vec<u8>, Option<Multikey>), Error> {
             Err(Error::UnsupportedAlgorithm("NoSeal.seal".into()))
         }
     }
 
-    #[cfg(all(feature = "chacha20", feature = "curve25519"))]
+    #[cfg(all(feature = "chacha20", feature = "curve25519", not(feature = "pqc")))]
     struct NoOpen;
-    #[cfg(all(feature = "chacha20", feature = "curve25519"))]
+    #[cfg(all(feature = "chacha20", feature = "curve25519", not(feature = "pqc")))]
     impl OpenView for NoOpen {
         fn open(
             &self,
@@ -1440,7 +1440,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "chacha20", feature = "curve25519"))]
+    #[cfg(all(feature = "chacha20", feature = "curve25519", not(feature = "pqc")))]
     #[test]
     fn test_cipher_attr_matches_dispatch() {
         let mk = chacha_key();
@@ -1470,7 +1470,7 @@ mod tests {
         assert_eq!(direct.to_string(), built.to_string());
     }
 
-    #[cfg(feature = "curve25519")]
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
     #[test]
     fn test_unsupported_matches_dispatch_error() {
         // a DKG share codec has no built-in sign view
@@ -1584,7 +1584,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "curve25519")]
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
     #[test]
     fn test_builtin_wins() {
         let mk = ed25519_key();
@@ -1792,7 +1792,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "curve25519")]
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
     #[test]
     fn test_disclosure_factory_never_consulted() {
         let mk = ed25519_key();
@@ -1814,7 +1814,7 @@ mod tests {
         assert_eq!(mode, ThresholdDisclosure::Full);
     }
 
-    #[cfg(feature = "curve25519")]
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
     #[test]
     fn test_send_sync() {
         fn assert_send<T: Send>() {}
@@ -1852,7 +1852,7 @@ mod tests {
         });
     }
 
-    #[cfg(all(feature = "chacha20", feature = "curve25519"))]
+    #[cfg(all(feature = "chacha20", feature = "curve25519", not(feature = "pqc")))]
     #[test]
     fn test_seal_open_factory_keyed_on_key_codec() {
         // a signing codec is not an encryption key: seal and open fall
@@ -1902,7 +1902,7 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "curve25519")]
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
     #[test]
     fn test_cipher_kdf_factory_lookup_key_is_second_key_codec() {
         // the cipher and kdf kinds dispatch on the SECOND key's codec, so the

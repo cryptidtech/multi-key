@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#[cfg(feature = "pqc")]
+use crate::error::AttributesError;
 #[cfg(feature = "lamport")]
 use crate::error::ThresholdError;
 #[cfg(feature = "bls12-381")]
@@ -13,6 +15,8 @@ use crate::views::lamport;
 use crate::views::lamport_merkle;
 #[cfg(feature = "ml-dsa")]
 use crate::views::ml_dsa;
+#[cfg(any(feature = "p256", feature = "p384", feature = "p521"))]
+use crate::views::nist_p;
 #[cfg(feature = "rsa")]
 use crate::views::rsa;
 #[cfg(feature = "secp256k1")]
@@ -23,7 +27,7 @@ use crate::views::slh_dsa;
 use crate::views::x25519_frodokem640;
 #[cfg(feature = "xmss")]
 use crate::views::xmss;
-use crate::{AttrId, Error, error::ConversionsError, views::threshold_meta};
+use crate::{AttrId, Error, error::ConversionsError, error::SignError, views::threshold_meta};
 
 #[cfg(feature = "fn-dsa")]
 use ::fn_dsa::{
@@ -59,6 +63,7 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 /// the list of key codecs supported for key generation
+#[cfg(not(feature = "pqc"))]
 pub const KEY_CODECS: [Codec; 7] = [
     Codec::Ed25519Priv,
     Codec::Secp256K1Priv,
@@ -69,8 +74,145 @@ pub const KEY_CODECS: [Codec; 7] = [
     Codec::P521Priv,
 ];
 
+/// the list of key codecs supported for key generation under the `pqc`
+/// profile: empty — the list is all classical schemes, and the post-quantum
+/// schemes live in their own family lists (ML-DSA, SLH-DSA, FN-DSA, MAYO, …).
+#[cfg(feature = "pqc")]
+pub const KEY_CODECS: [Codec; 0] = [];
+
+/// The codecs the `pqc` profile rejects on key generation and every view
+/// dispatch: the classical schemes (Ed25519, X25519, secp256k1, the NIST
+/// curves, RSA, and BLS12-381 incl. its key shares), every classical+PQ
+/// hybrid, the 256-bit Lamport and Merkle-Lamport rows, SHAKE128, and every
+/// XMSS row (all XMSS codecs use SHA2-256). The post-quantum schemes and the
+/// 384/512-bit Lamport / Merkle-Lamport rows stay.
+///
+/// Mirrors the `pqc_excluded` gate of `multi-sig`, so keys and signatures
+/// agree on the digest and scheme policy.
+#[cfg(feature = "pqc")]
+#[allow(deprecated)]
+fn pqc_excluded(codec: Codec) -> bool {
+    matches!(
+        codec,
+        // classical schemes
+        Codec::Ed25519Priv
+            | Codec::Ed25519Pub
+            | Codec::X25519Priv
+            | Codec::X25519Pub
+            | Codec::Secp256K1Priv
+            | Codec::Secp256K1Pub
+            | Codec::Bls12381G1Priv
+            | Codec::Bls12381G1Pub
+            | Codec::Bls12381G2Priv
+            | Codec::Bls12381G2Pub
+            | Codec::Bls12381G1PrivShare
+            | Codec::Bls12381G1PubShare
+            | Codec::Bls12381G2PrivShare
+            | Codec::Bls12381G2PubShare
+            | Codec::P256Priv
+            | Codec::P256Pub
+            | Codec::P384Priv
+            | Codec::P384Pub
+            | Codec::P521Priv
+            | Codec::P521Pub
+            | Codec::Rsa2048Priv
+            | Codec::Rsa2048Pub
+            | Codec::Rsa3072Priv
+            | Codec::Rsa3072Pub
+            | Codec::Rsa4096Priv
+            | Codec::Rsa4096Pub
+            // classical+PQ hybrids
+            | Codec::Ed25519Mayo2Priv
+            | Codec::Ed25519Mayo2Pub
+            | Codec::Ed25519Mldsa65Priv
+            | Codec::Ed25519Mldsa65Pub
+            | Codec::Ed25519Fndsa512Priv
+            | Codec::Ed25519Fndsa512Pub
+            | Codec::Bls12381G1Mldsa65Priv
+            | Codec::Bls12381G1Mldsa65Pub
+            | Codec::Bls12381G1Fndsa512Priv
+            | Codec::Bls12381G1Fndsa512Pub
+            | Codec::Bls12381G1Mayo1Priv
+            | Codec::Bls12381G1Mayo1Pub
+            | Codec::Bls12381G1Mayo2Priv
+            | Codec::Bls12381G1Mayo2Pub
+            | Codec::X25519Sntrup761Priv
+            | Codec::X25519Sntrup761Pub
+            | Codec::X25519Mlkem768Priv
+            | Codec::X25519Mlkem768Pub
+            | Codec::X25519Mceliece348864Priv
+            | Codec::X25519Mceliece348864Pub
+            | Codec::X25519Frodokem640AesPriv
+            | Codec::X25519Frodokem640AesPub
+            | Codec::X25519Frodokem640ShakePriv
+            | Codec::X25519Frodokem640ShakePub
+            // 256-bit Lamport rows
+            | Codec::LamportSha3256Priv
+            | Codec::LamportSha3256Pub
+            | Codec::LamportSha3256PrivShare
+            | Codec::LamportSha2256Priv
+            | Codec::LamportSha2256Pub
+            | Codec::LamportSha2256PrivShare
+            | Codec::LamportBlake2S256Priv
+            | Codec::LamportBlake2S256Pub
+            | Codec::LamportBlake2S256PrivShare
+            | Codec::LamportBlake3256Priv
+            | Codec::LamportBlake3256Pub
+            | Codec::LamportBlake3256PrivShare
+            | Codec::LamportShake128Priv
+            | Codec::LamportShake128Pub
+            | Codec::LamportShake128PrivShare
+            // 256-bit Merkle-Lamport rows
+            | Codec::LamportMerkleSha3256Priv
+            | Codec::LamportMerkleSha3256Pub
+            | Codec::LamportMerkleSha3256PrivShare
+            | Codec::LamportMerkleSha2256Priv
+            | Codec::LamportMerkleSha2256Pub
+            | Codec::LamportMerkleSha2256PrivShare
+            | Codec::LamportMerkleBlake2S256Priv
+            | Codec::LamportMerkleBlake2S256Pub
+            | Codec::LamportMerkleBlake2S256PrivShare
+            | Codec::LamportMerkleBlake3256Priv
+            | Codec::LamportMerkleBlake3256Pub
+            | Codec::LamportMerkleBlake3256PrivShare
+            | Codec::LamportMerkleShake128Priv
+            | Codec::LamportMerkleShake128Pub
+            | Codec::LamportMerkleShake128PrivShare
+            // every XMSS row
+            | Codec::XmssSha210256Priv
+            | Codec::XmssSha210256Pub
+            | Codec::XmssSha216256Priv
+            | Codec::XmssSha216256Pub
+            | Codec::XmssSha220256Priv
+            | Codec::XmssSha220256Pub
+    )
+}
+
+/// Reject `codec` when the `pqc` profile excludes it, with
+/// `AttributesError::UnsupportedCodec`. Without `pqc` the gate passes every
+/// codec, so keygen and the dispatch tables keep their full lists and the
+/// `pqc` calls compile away; the wrap and the parameter exist only for that
+/// profile's build.
+#[cfg_attr(
+    not(feature = "pqc"),
+    allow(unused_variables, clippy::unnecessary_wraps)
+)]
+pub(crate) fn pqc_gate(codec: Codec) -> Result<(), Error> {
+    #[cfg(feature = "pqc")]
+    if pqc_excluded(codec) {
+        return Err(AttributesError::UnsupportedCodec(codec).into());
+    }
+    Ok(())
+}
+
 /// the list of RSA key codecs supported for key generation
+#[cfg(not(feature = "pqc"))]
 pub const RSA_KEY_CODECS: [Codec; 3] = [Codec::Rsa2048Priv, Codec::Rsa3072Priv, Codec::Rsa4096Priv];
+
+/// the list of RSA key codecs supported for key generation under the `pqc`
+/// profile: empty — RSA is classical.
+#[cfg(feature = "pqc")]
+pub const RSA_KEY_CODECS: [Codec; 0] = [];
 
 /// the list of FN-DSA key codecs supported for key generation
 pub const FN_DSA_KEY_CODECS: [Codec; 2] = [Codec::FnDsa512Priv, Codec::FnDsa1024Priv];
@@ -139,19 +281,44 @@ pub const FRODOKEM_KEY_CODECS: [Codec; 6] = [
 ];
 
 /// the list of X25519 key codecs supported for key generation
+#[cfg(not(feature = "pqc"))]
 pub const X25519_KEY_CODECS: [Codec; 1] = [Codec::X25519Priv];
 
+/// the list of X25519 key codecs supported for key generation under the
+/// `pqc` profile: empty — pure X25519 is classical.
+#[cfg(feature = "pqc")]
+pub const X25519_KEY_CODECS: [Codec; 0] = [];
+
 /// the list of X25519-sntrup761 hybrid KEM key codecs
+#[cfg(not(feature = "pqc"))]
 pub const X25519_SNTRUP761_KEY_CODECS: [Codec; 1] = [Codec::X25519Sntrup761Priv];
 
+/// the list of X25519-sntrup761 hybrid KEM key codecs under the `pqc`
+/// profile: empty — every hybrid is out of the profile.
+#[cfg(feature = "pqc")]
+pub const X25519_SNTRUP761_KEY_CODECS: [Codec; 0] = [];
+
 /// the list of X25519-ML-KEM-768 hybrid KEM key codecs
+#[cfg(not(feature = "pqc"))]
 pub const X25519_MLKEM768_KEY_CODECS: [Codec; 1] = [Codec::X25519Mlkem768Priv];
 
+/// the list of X25519-ML-KEM-768 hybrid KEM key codecs under the `pqc`
+/// profile: empty — every hybrid is out of the profile.
+#[cfg(feature = "pqc")]
+pub const X25519_MLKEM768_KEY_CODECS: [Codec; 0] = [];
+
 /// the list of Ed25519-MAYO2 hybrid signing key codecs
+#[cfg(not(feature = "pqc"))]
 pub const ED25519_MAYO2_KEY_CODECS: [Codec; 1] = [Codec::Ed25519Mayo2Priv];
 
+/// the list of Ed25519-MAYO2 hybrid signing key codecs under the `pqc`
+/// profile: empty — every hybrid is out of the profile.
+#[cfg(feature = "pqc")]
+pub const ED25519_MAYO2_KEY_CODECS: [Codec; 0] = [];
+
 /// the list of key share codecs supported
-pub const KEY_SHARE_CODECS: [Codec; 15] = [
+#[cfg(not(feature = "pqc"))]
+pub const KEY_SHARE_CODECS: [Codec; 16] = [
     Codec::Bls12381G1PubShare,
     Codec::Bls12381G1PrivShare,
     Codec::Bls12381G2PubShare,
@@ -165,6 +332,7 @@ pub const KEY_SHARE_CODECS: [Codec; 15] = [
     Codec::LamportMerkleBlake2B512PrivShare,
     Codec::LamportMerkleBlake2S256PrivShare,
     Codec::LamportMerkleBlake3256PrivShare,
+    Codec::LamportMerkleBlake3512PrivShare,
     Codec::LamportMerkleShake128PrivShare,
     Codec::LamportMerkleShake256PrivShare, /*
                                            Codec::LamportSha3256PrivShare,
@@ -173,9 +341,37 @@ pub const KEY_SHARE_CODECS: [Codec; 15] = [
                                            */
 ];
 
+/// the number of key-share codecs [`KEY_SHARE_CODECS`] keeps under the `pqc`
+/// profile: zero without the `lamport` feature, or with it the seven
+/// 384/512-bit and BLAKE3-512 Merkle-Lamport share rows (the classical
+/// BLS12-381 share rows are out, and the plain-Lamport share rows stay
+/// inactive, as in the default list).
+#[cfg(feature = "pqc")]
+const PQC_KEY_SHARE_COUNT: usize = if cfg!(feature = "lamport") { 7 } else { 0 };
+
+/// the list of key share codecs supported by the `pqc` profile: the
+/// 384/512-bit and BLAKE3-512 Merkle-Lamport share rows.
+#[cfg(feature = "pqc")]
+pub const KEY_SHARE_CODECS: [Codec; PQC_KEY_SHARE_COUNT] = [
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleSha3512PrivShare,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleSha3384PrivShare,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleSha2512PrivShare,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleSha2384PrivShare,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleBlake2B512PrivShare,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleShake256PrivShare,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleBlake3512PrivShare,
+];
+
 /// the list of merkle-tree Lamport public and private key codecs
-#[cfg(feature = "lamport")]
-pub const LAMPORT_MERKLE_KEY_CODECS: [Codec; 22] = [
+#[cfg(all(feature = "lamport", not(feature = "pqc")))]
+pub const LAMPORT_MERKLE_KEY_CODECS: [Codec; 24] = [
     Codec::LamportMerkleSha3512Pub,
     Codec::LamportMerkleSha3512Priv,
     Codec::LamportMerkleSha3384Pub,
@@ -194,15 +390,58 @@ pub const LAMPORT_MERKLE_KEY_CODECS: [Codec; 22] = [
     Codec::LamportMerkleBlake2S256Priv,
     Codec::LamportMerkleBlake3256Pub,
     Codec::LamportMerkleBlake3256Priv,
+    Codec::LamportMerkleBlake3512Pub,
+    Codec::LamportMerkleBlake3512Priv,
     Codec::LamportMerkleShake128Pub,
     Codec::LamportMerkleShake128Priv,
     Codec::LamportMerkleShake256Pub,
     Codec::LamportMerkleShake256Priv,
 ];
 
+/// the number of merkle-tree Lamport key codecs [`LAMPORT_MERKLE_KEY_CODECS`]
+/// keeps under the `pqc` profile: zero without the `lamport` feature, or with
+/// it the seven 384/512-bit and BLAKE3-512 public/private pairs (the 256-bit
+/// rows and SHAKE128 are out).
+#[cfg(feature = "pqc")]
+const PQC_LAMPORT_MERKLE_KEY_COUNT: usize = if cfg!(feature = "lamport") { 14 } else { 0 };
+
+/// the list of merkle-tree Lamport public and private key codecs supported by
+/// the `pqc` profile: the 384/512-bit rows and BLAKE3-512.
+#[cfg(feature = "pqc")]
+pub const LAMPORT_MERKLE_KEY_CODECS: [Codec; PQC_LAMPORT_MERKLE_KEY_COUNT] = [
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleSha3512Pub,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleSha3512Priv,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleSha3384Pub,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleSha3384Priv,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleSha2512Pub,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleSha2512Priv,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleSha2384Pub,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleSha2384Priv,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleBlake2B512Pub,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleBlake2B512Priv,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleShake256Pub,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleShake256Priv,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleBlake3512Pub,
+    #[cfg(feature = "lamport")]
+    Codec::LamportMerkleBlake3512Priv,
+];
+
 /// the list of merkle-tree Lamport private-key-share codecs
-#[cfg(feature = "lamport")]
-pub const LAMPORT_MERKLE_KEY_SHARE_CODECS: [Codec; 11] = [
+#[cfg(all(feature = "lamport", not(feature = "pqc")))]
+pub const LAMPORT_MERKLE_KEY_SHARE_CODECS: [Codec; 12] = [
     Codec::LamportMerkleSha3512PrivShare,
     Codec::LamportMerkleSha3384PrivShare,
     Codec::LamportMerkleSha3256PrivShare,
@@ -212,8 +451,27 @@ pub const LAMPORT_MERKLE_KEY_SHARE_CODECS: [Codec; 11] = [
     Codec::LamportMerkleBlake2B512PrivShare,
     Codec::LamportMerkleBlake2S256PrivShare,
     Codec::LamportMerkleBlake3256PrivShare,
+    Codec::LamportMerkleBlake3512PrivShare,
     Codec::LamportMerkleShake128PrivShare,
     Codec::LamportMerkleShake256PrivShare,
+];
+
+/// the number of merkle-tree Lamport private-key-share codecs
+/// [`LAMPORT_MERKLE_KEY_SHARE_CODECS`] keeps under the `pqc` profile.
+#[cfg(all(feature = "lamport", feature = "pqc"))]
+const PQC_LAMPORT_MERKLE_KEY_SHARE_COUNT: usize = 7;
+
+/// the list of merkle-tree Lamport private-key-share codecs supported by the
+/// `pqc` profile: the 384/512-bit rows and BLAKE3-512.
+#[cfg(all(feature = "lamport", feature = "pqc"))]
+pub const LAMPORT_MERKLE_KEY_SHARE_CODECS: [Codec; PQC_LAMPORT_MERKLE_KEY_SHARE_COUNT] = [
+    Codec::LamportMerkleSha3512PrivShare,
+    Codec::LamportMerkleSha3384PrivShare,
+    Codec::LamportMerkleSha2512PrivShare,
+    Codec::LamportMerkleSha2384PrivShare,
+    Codec::LamportMerkleBlake2B512PrivShare,
+    Codec::LamportMerkleShake256PrivShare,
+    Codec::LamportMerkleBlake3512PrivShare,
 ];
 
 /// the multicodec sigil for multikey
@@ -355,6 +613,153 @@ pub(crate) fn encode_varbytes_into(out: &mut Vec<u8>, data: &[u8]) {
     out.extend_from_slice(data);
 }
 
+/// The codec of the signature artifact this `Multikey` can produce. Signing
+/// key codecs (including private-key shares, which produce signature shares)
+/// map their built-in signature codec; keys that cannot sign, such as the
+/// KEM keys, fail with `SignError::NotSigningKey`. multi-vlad consumes this
+/// to tag the signature algorithm next to a provenance-log entry.
+///
+/// The hash-based families (Lamport, Merkle-Lamport, XMSS) and the NIST
+/// curve keys map through their built-in view helpers; every other signing
+/// family mirrors the `ms::Builder::new(codec)` site of its view below.
+pub fn signature_codec(mk: &Multikey) -> Result<Codec, Error> {
+    match mk.codec {
+        #[cfg(feature = "xmss")]
+        Codec::XmssSha210256Priv | Codec::XmssSha216256Priv | Codec::XmssSha220256Priv => {
+            xmss::msig_codec(mk.codec)
+        }
+        #[cfg(feature = "lamport")]
+        Codec::LamportSha3256Priv
+        | Codec::LamportSha3384Priv
+        | Codec::LamportSha3512Priv
+        | Codec::LamportSha2256Priv
+        | Codec::LamportSha2384Priv
+        | Codec::LamportSha2512Priv
+        | Codec::LamportBlake2B512Priv
+        | Codec::LamportBlake2S256Priv
+        | Codec::LamportBlake3256Priv
+        | Codec::LamportBlake3512Priv
+        | Codec::LamportShake128Priv
+        | Codec::LamportShake256Priv => lamport::sig_codec(mk.codec),
+        #[cfg(feature = "lamport")]
+        Codec::LamportSha3256PrivShare
+        | Codec::LamportSha3384PrivShare
+        | Codec::LamportSha3512PrivShare
+        | Codec::LamportSha2256PrivShare
+        | Codec::LamportSha2384PrivShare
+        | Codec::LamportSha2512PrivShare
+        | Codec::LamportBlake2B512PrivShare
+        | Codec::LamportBlake2S256PrivShare
+        | Codec::LamportBlake3256PrivShare
+        | Codec::LamportBlake3512PrivShare
+        | Codec::LamportShake128PrivShare
+        | Codec::LamportShake256PrivShare => lamport::share_sig_codec(mk.codec),
+        #[cfg(feature = "lamport")]
+        Codec::LamportMerkleSha3256Priv
+        | Codec::LamportMerkleSha3384Priv
+        | Codec::LamportMerkleSha3512Priv
+        | Codec::LamportMerkleSha2256Priv
+        | Codec::LamportMerkleSha2384Priv
+        | Codec::LamportMerkleSha2512Priv
+        | Codec::LamportMerkleBlake2B512Priv
+        | Codec::LamportMerkleBlake2S256Priv
+        | Codec::LamportMerkleBlake3256Priv
+        | Codec::LamportMerkleBlake3512Priv
+        | Codec::LamportMerkleShake128Priv
+        | Codec::LamportMerkleShake256Priv => lamport_merkle::sig_codec(mk.codec),
+        #[cfg(feature = "lamport")]
+        Codec::LamportMerkleSha3256PrivShare
+        | Codec::LamportMerkleSha3384PrivShare
+        | Codec::LamportMerkleSha3512PrivShare
+        | Codec::LamportMerkleSha2256PrivShare
+        | Codec::LamportMerkleSha2384PrivShare
+        | Codec::LamportMerkleSha2512PrivShare
+        | Codec::LamportMerkleBlake2B512PrivShare
+        | Codec::LamportMerkleBlake2S256PrivShare
+        | Codec::LamportMerkleBlake3256PrivShare
+        | Codec::LamportMerkleBlake3512PrivShare
+        | Codec::LamportMerkleShake128PrivShare
+        | Codec::LamportMerkleShake256PrivShare => lamport_merkle::share_sig_codec(mk.codec),
+        #[cfg(feature = "p256")]
+        Codec::P256Pub | Codec::P256Priv => Ok(nist_p::msig_codec(mk.codec)),
+        #[cfg(feature = "p384")]
+        Codec::P384Pub | Codec::P384Priv => Ok(nist_p::msig_codec(mk.codec)),
+        #[cfg(feature = "p521")]
+        Codec::P521Pub | Codec::P521Priv => Ok(nist_p::msig_codec(mk.codec)),
+        #[cfg(feature = "curve25519")]
+        Codec::Ed25519Priv => Ok(Codec::EddsaMsig),
+        #[cfg(feature = "curve25519")]
+        Codec::X25519Priv => Ok(Codec::XeddsaMsig),
+        #[cfg(feature = "secp256k1")]
+        Codec::Secp256K1Priv => Ok(Codec::Es256KMsig),
+        #[cfg(feature = "bls12-381")]
+        Codec::Bls12381G1Priv => Ok(Codec::Bls12381G1Msig),
+        #[cfg(feature = "bls12-381")]
+        Codec::Bls12381G2Priv => Ok(Codec::Bls12381G2Msig),
+        #[cfg(feature = "bls12-381")]
+        Codec::Bls12381G1PrivShare => Ok(Codec::Bls12381G1ShareMsig),
+        #[cfg(feature = "bls12-381")]
+        Codec::Bls12381G2PrivShare => Ok(Codec::Bls12381G2ShareMsig),
+        #[cfg(feature = "rsa")]
+        Codec::Rsa2048Priv | Codec::Rsa3072Priv | Codec::Rsa4096Priv => Ok(Codec::Rs256Msig),
+        #[cfg(feature = "fn-dsa")]
+        Codec::FnDsa512Priv => Ok(Codec::FnDsa512Msig),
+        #[cfg(feature = "fn-dsa")]
+        Codec::FnDsa1024Priv => Ok(Codec::FnDsa1024Msig),
+        #[cfg(feature = "ml-dsa")]
+        Codec::MlDsa65Priv => Ok(Codec::MlDsa65Msig),
+        #[cfg(feature = "ml-dsa")]
+        Codec::MlDsa87Priv => Ok(Codec::MlDsa87Msig),
+        #[cfg(feature = "mayo")]
+        Codec::Mayo1Priv => Ok(Codec::Mayo1Msig),
+        #[cfg(feature = "mayo")]
+        Codec::Mayo2Priv => Ok(Codec::Mayo2Msig),
+        #[cfg(feature = "mayo")]
+        Codec::Mayo3Priv => Ok(Codec::Mayo3Msig),
+        #[cfg(feature = "mayo")]
+        Codec::Mayo5Priv => Ok(Codec::Mayo5Msig),
+        #[cfg(feature = "slh-dsa")]
+        Codec::SlhDsaSha2128FPriv => Ok(Codec::SlhDsaSha2128FMsig),
+        #[cfg(feature = "slh-dsa")]
+        Codec::SlhDsaSha2128SPriv => Ok(Codec::SlhDsaSha2128SMsig),
+        #[cfg(feature = "slh-dsa")]
+        Codec::SlhDsaSha2192FPriv => Ok(Codec::SlhDsaSha2192FMsig),
+        #[cfg(feature = "slh-dsa")]
+        Codec::SlhDsaSha2192SPriv => Ok(Codec::SlhDsaSha2192SMsig),
+        #[cfg(feature = "slh-dsa")]
+        Codec::SlhDsaSha2256FPriv => Ok(Codec::SlhDsaSha2256FMsig),
+        #[cfg(feature = "slh-dsa")]
+        Codec::SlhDsaSha2256SPriv => Ok(Codec::SlhDsaSha2256SMsig),
+        #[cfg(feature = "slh-dsa")]
+        Codec::SlhDsaShake128FPriv => Ok(Codec::SlhDsaShake128FMsig),
+        #[cfg(feature = "slh-dsa")]
+        Codec::SlhDsaShake128SPriv => Ok(Codec::SlhDsaShake128SMsig),
+        #[cfg(feature = "slh-dsa")]
+        Codec::SlhDsaShake192FPriv => Ok(Codec::SlhDsaShake192FMsig),
+        #[cfg(feature = "slh-dsa")]
+        Codec::SlhDsaShake192SPriv => Ok(Codec::SlhDsaShake192SMsig),
+        #[cfg(feature = "slh-dsa")]
+        Codec::SlhDsaShake256FPriv => Ok(Codec::SlhDsaShake256FMsig),
+        #[cfg(feature = "slh-dsa")]
+        Codec::SlhDsaShake256SPriv => Ok(Codec::SlhDsaShake256SMsig),
+        #[cfg(all(feature = "curve25519", feature = "mayo"))]
+        Codec::Ed25519Mayo2Priv => Ok(Codec::Ed25519Mayo2Msig),
+        #[cfg(all(feature = "curve25519", feature = "ml-dsa"))]
+        Codec::Ed25519Mldsa65Priv => Ok(Codec::Ed25519Mldsa65Msig),
+        #[cfg(all(feature = "curve25519", feature = "fn-dsa"))]
+        Codec::Ed25519Fndsa512Priv => Ok(Codec::Ed25519Fndsa512Msig),
+        #[cfg(all(feature = "bls12-381", feature = "ml-dsa"))]
+        Codec::Bls12381G1Mldsa65Priv => Ok(Codec::Bls12381G1Mldsa65Msig),
+        #[cfg(all(feature = "bls12-381", feature = "fn-dsa"))]
+        Codec::Bls12381G1Fndsa512Priv => Ok(Codec::Bls12381G1Fndsa512Msig),
+        #[cfg(all(feature = "bls12-381", feature = "mayo"))]
+        Codec::Bls12381G1Mayo1Priv => Ok(Codec::Bls12381G1Mayo1Msig),
+        #[cfg(all(feature = "bls12-381", feature = "mayo"))]
+        Codec::Bls12381G1Mayo2Priv => Ok(Codec::Bls12381G1Mayo2Msig),
+        _ => Err(SignError::NotSigningKey.into()),
+    }
+}
+
 impl<'a> TryFrom<&'a [u8]> for Multikey {
     type Error = Error;
 
@@ -485,6 +890,9 @@ impl Builder {
 
     /// new builder from random bytes source
     pub fn new_from_random_bytes(codec: Codec, rng: &mut impl CryptoRng) -> Result<Self, Error> {
+        // under the `pqc` profile the classical schemes and the hybrids are
+        // rejected here and at every view dispatch
+        pqc_gate(codec)?;
         // the tuple carries the parameters into the arms, so a build whose features
         // gate every arm out still uses them
         let key_bytes: Vec<u8> = match (codec, rng) {
@@ -782,6 +1190,7 @@ impl Builder {
                 | Codec::LamportBlake2B512Priv
                 | Codec::LamportBlake2S256Priv
                 | Codec::LamportBlake3256Priv
+                | Codec::LamportBlake3512Priv
                 | Codec::LamportShake128Priv
                 | Codec::LamportShake256Priv,
                 _,
@@ -797,6 +1206,7 @@ impl Builder {
                 | Codec::LamportMerkleBlake2B512Priv
                 | Codec::LamportMerkleBlake2S256Priv
                 | Codec::LamportMerkleBlake3256Priv
+                | Codec::LamportMerkleBlake3512Priv
                 | Codec::LamportMerkleShake128Priv
                 | Codec::LamportMerkleShake256Priv,
                 _,
@@ -840,6 +1250,7 @@ impl Builder {
                 | Codec::LamportMerkleBlake2B512Priv
                 | Codec::LamportMerkleBlake2S256Priv
                 | Codec::LamportMerkleBlake3256Priv
+                | Codec::LamportMerkleBlake3512Priv
                 | Codec::LamportMerkleShake128Priv
                 | Codec::LamportMerkleShake256Priv
         )
@@ -855,6 +1266,8 @@ impl Builder {
         depth: u8,
         _rng: &mut impl CryptoRng,
     ) -> Result<Self, Error> {
+        // under the `pqc` profile the 256-bit Merkle-Lamport rows are rejected
+        pqc_gate(codec)?;
         if !(1..=3).contains(&depth) {
             return Err(ThresholdError::InvalidThresholdLimit(depth as usize, 3).into());
         }
@@ -868,6 +1281,7 @@ impl Builder {
             | Codec::LamportMerkleBlake2B512Priv
             | Codec::LamportMerkleBlake2S256Priv
             | Codec::LamportMerkleBlake3256Priv
+            | Codec::LamportMerkleBlake3512Priv
             | Codec::LamportMerkleShake128Priv
             | Codec::LamportMerkleShake256Priv => {
                 lamport_merkle::generate_private_key_with_depth(codec, depth)?.to_vec()
@@ -2195,7 +2609,7 @@ mod tests {
         all(feature = "slh-dsa", feature = "slow-tests")
     ))]
     use multi_sig::EncodedMultisig;
-    #[cfg(feature = "curve25519")]
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
     use ssh_key::private::Ed25519Keypair;
 
     #[cfg(feature = "fn-dsa")]
@@ -2568,6 +2982,7 @@ mod tests {
             .unwrap();
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[cfg(feature = "bls12-381")]
     #[test]
     fn test_bls_key_combine() {
@@ -2613,6 +3028,7 @@ mod tests {
         assert_eq!(mk1, mk3);
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[cfg(feature = "bls12-381")]
     #[test]
     fn test_bls_share_ssh_key_roundtrip() {
@@ -2646,6 +3062,7 @@ mod tests {
         assert_eq!(pk1, pk2);
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[cfg(feature = "curve25519")]
     #[test]
     fn test_from_ssh_pubkey() {
@@ -2670,6 +3087,7 @@ mod tests {
         assert!(kd.secret_bytes().is_err()); // public key
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[cfg(feature = "curve25519")]
     #[test]
     fn test_from_ssh_privkey() {
@@ -2693,6 +3111,7 @@ mod tests {
         assert!(kd.secret_bytes().is_ok());
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[cfg(feature = "curve25519")]
     #[test]
     fn test_pub_from_string() {
@@ -2710,6 +3129,7 @@ mod tests {
         assert!(kd.secret_bytes().is_err()); // public key
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[cfg(feature = "curve25519")]
     #[test]
     fn test_priv_from_string() {
@@ -2727,6 +3147,7 @@ mod tests {
         assert!(kd.secret_bytes().is_ok());
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[cfg(feature = "curve25519")]
     #[test]
     fn test_pub_from_vec() {
@@ -2743,6 +3164,7 @@ mod tests {
         assert!(kd.secret_bytes().is_err()); // public key
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[cfg(feature = "curve25519")]
     #[test]
     fn test_priv_from_vec() {
@@ -2768,6 +3190,7 @@ mod tests {
         assert!(mk2.is_null());
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[cfg(feature = "curve25519")]
     #[test]
     fn test_from_seed() {
@@ -2838,7 +3261,7 @@ mod tests {
     ))]
     mod key_codecs {
         use super::*;
-        #[cfg(all(feature = "bcrypt", feature = "chacha20", feature = "slow-tests-riscv"))]
+        #[cfg(all(feature = "bcrypt", feature = "chacha20"))]
         #[test]
         fn test_encryption_roundtrip() {
             use crate::{cipher, kdf};
@@ -3107,5 +3530,294 @@ mod tests {
                 assert!(verifymk.verify(&signature, None).is_ok());
             }
         }
+    }
+
+    /// Under the `pqc` profile key generation rejects every excluded codec
+    /// with `AttributesError::UnsupportedCodec`, a classical key's views
+    /// refuse to dispatch, and the post-quantum schemes with the
+    /// 384/512-bit hash-based families still generate.
+    #[cfg(feature = "pqc")]
+    #[test]
+    fn test_pqc_rejects_excluded_codecs() {
+        let banned = pqc_banned_keygen_codecs();
+        for codec in banned {
+            let mut rng = rand::rng();
+            let Some(err) = Builder::new_from_random_bytes(codec, &mut rng).err() else {
+                panic!("{codec} must reject under the pqc profile")
+            };
+            assert!(
+                matches!(err, Error::Attributes(AttributesError::UnsupportedCodec(_))),
+                "{codec} must reject with UnsupportedCodec under pqc, got {err:?}"
+            );
+        }
+
+        // view dispatch refuses a classical key too: build one from raw
+        // bytes (the builder itself is not gated) and dispatch every view
+        let mk = Builder::new(Codec::Ed25519Priv)
+            .with_key_bytes(&[7u8; 32])
+            .try_build()
+            .unwrap();
+        assert!(ViewBuilder::new(&mk).attr().build().is_err());
+        assert!(ViewBuilder::new(&mk).data().build().is_err());
+        assert!(ViewBuilder::new(&mk).conv().build().is_err());
+        assert!(ViewBuilder::new(&mk).fingerprint().build().is_err());
+        assert!(ViewBuilder::new(&mk).sign().build().is_err());
+        assert!(ViewBuilder::new(&mk).threshold().build().is_err());
+        assert!(ViewBuilder::new(&mk).verify().build().is_err());
+        assert!(ViewBuilder::new(&mk).merkle_state().build().is_err());
+
+        // a deserialized fixture key refuses the seal and open views too, and
+        // the gate runs first: the not-encryption-key fallback of those arms
+        // never fires, so the `UnsupportedCodec` error surfaces unchanged. The
+        // X25519 fixtures carry the RFC 7748 Alice test vectors; the KEM
+        // hybrid material is fixture filler at the scheme key length because
+        // the refusal never parses the key
+        for (codec, material) in [
+            (
+                Codec::X25519Pub,
+                hex::decode("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
+                    .unwrap(),
+            ),
+            (
+                Codec::X25519Priv,
+                hex::decode("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+                    .unwrap(),
+            ),
+            // the ML-KEM 768 hybrid public key: 32 X25519 + 1184 ML-KEM bytes
+            (Codec::X25519Mlkem768Pub, vec![7u8; 1216]),
+            // the FrodoKEM 640 AES hybrid public key: 32 X25519 + 9616 bytes
+            (Codec::X25519Frodokem640AesPub, vec![7u8; 9648]),
+        ] {
+            let wire = fixture_wire_bytes(codec, &material);
+            let (mk, rest) = Multikey::try_decode_from(wire.as_slice()).unwrap();
+            assert!(rest.is_empty(), "{codec}: stray fixture bytes");
+            let seal = ViewBuilder::new(&mk).seal().build().err().unwrap();
+            assert!(
+                matches!(
+                    seal,
+                    Error::Attributes(AttributesError::UnsupportedCodec(err_codec))
+                        if err_codec == codec
+                ),
+                "{codec}: seal must refuse with the gate's error, got {seal:?}"
+            );
+            let open = ViewBuilder::new(&mk).open().build().err().unwrap();
+            assert!(
+                matches!(
+                    open,
+                    Error::Attributes(AttributesError::UnsupportedCodec(err_codec))
+                        if err_codec == codec
+                ),
+                "{codec}: open must refuse with the gate's error, got {open:?}"
+            );
+        }
+
+        // the post-quantum schemes and the 384/512-bit Lamport rows go on
+        for codec in [
+            Codec::MlDsa65Priv,
+            Codec::FnDsa512Priv,
+            Codec::Mayo2Priv,
+            Codec::SlhDsaSha2128FPriv,
+            Codec::LamportBlake3512Priv,
+        ] {
+            let mut rng = rand::rng();
+            Builder::new_from_random_bytes(codec, &mut rng)
+                .unwrap()
+                .try_build()
+                .unwrap();
+        }
+        let mut rng = rand::rng();
+        Builder::new_from_random_bytes_with_depth(Codec::LamportMerkleBlake3512Priv, 1, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+    }
+
+    /// the multikey wire bytes of a plain fixture key: the canonical encoding
+    /// of a key with the hardcoded key material in one `KeyData` attribute and
+    /// no comment, for tests that decode a key instead of generating one
+    #[cfg(feature = "pqc")]
+    fn fixture_wire_bytes(codec: Codec, key: &[u8]) -> Vec<u8> {
+        let mk = Multikey {
+            codec,
+            comment: String::new(),
+            attributes: std::iter::once((AttrId::KeyData, Zeroizing::new(key.to_vec()))).collect(),
+        };
+        Vec::from(&mk)
+    }
+
+    /// Every codec the `pqc` profile excludes from key generation,
+    /// feature-conditioned.
+    #[cfg(feature = "pqc")]
+    fn pqc_banned_keygen_codecs() -> Vec<Codec> {
+        let mut v = vec![
+            Codec::Ed25519Priv,
+            Codec::X25519Priv,
+            Codec::Secp256K1Priv,
+            Codec::Bls12381G1Priv,
+            Codec::Bls12381G2Priv,
+            Codec::Bls12381G1PrivShare,
+            Codec::Bls12381G2PrivShare,
+            Codec::P256Priv,
+            Codec::P384Priv,
+            Codec::P521Priv,
+            Codec::Rsa2048Priv,
+            Codec::Rsa3072Priv,
+            Codec::Rsa4096Priv,
+            Codec::Ed25519Mayo2Priv,
+            Codec::Ed25519Mldsa65Priv,
+            Codec::Ed25519Fndsa512Priv,
+            Codec::Bls12381G1Mldsa65Priv,
+            Codec::Bls12381G1Fndsa512Priv,
+            Codec::Bls12381G1Mayo1Priv,
+            Codec::Bls12381G1Mayo2Priv,
+            Codec::X25519Sntrup761Priv,
+            Codec::X25519Mlkem768Priv,
+            Codec::X25519Frodokem640AesPriv,
+            Codec::X25519Frodokem640ShakePriv,
+        ];
+        #[cfg(feature = "lamport")]
+        v.extend([
+            Codec::LamportSha3256Priv,
+            Codec::LamportSha2256Priv,
+            Codec::LamportBlake2S256Priv,
+            Codec::LamportBlake3256Priv,
+            Codec::LamportShake128Priv,
+            Codec::LamportMerkleSha3256Priv,
+            Codec::LamportMerkleSha2256Priv,
+            Codec::LamportMerkleBlake2S256Priv,
+            Codec::LamportMerkleBlake3256Priv,
+            Codec::LamportMerkleShake128Priv,
+        ]);
+        #[cfg(feature = "xmss")]
+        v.extend([
+            Codec::XmssSha210256Priv,
+            Codec::XmssSha216256Priv,
+            Codec::XmssSha220256Priv,
+        ]);
+        v
+    }
+
+    /// `signature_codec` maps every signing key codec — through the
+    /// per-view helpers or the direct arms — and rejects keys that cannot
+    /// sign (the KEM families) with `NotSigningKey`.
+    #[test]
+    fn test_signature_codec_maps_signing_codecs() {
+        let mut rng = rand::rng();
+
+        // classical schemes and RSA key generation
+        #[cfg(not(feature = "pqc"))]
+        for codec in KEY_CODECS.iter().copied().chain(RSA_KEY_CODECS) {
+            let mk = Builder::new_from_random_bytes(codec, &mut rng)
+                .unwrap()
+                .try_build()
+                .unwrap();
+            assert!(
+                signature_codec(&mk).is_ok(),
+                "{codec} must map to a signature codec"
+            );
+        }
+        // every merkle-Lamport private-key row maps
+        #[cfg(feature = "lamport")]
+        for codec in LAMPORT_MERKLE_KEY_CODECS {
+            if !codec.to_string().ends_with("-priv") {
+                continue;
+            }
+            let mk = Builder::new_from_random_bytes_with_depth(codec, 1, &mut rng)
+                .unwrap()
+                .try_build()
+                .unwrap();
+            assert!(
+                signature_codec(&mk).is_ok(),
+                "{codec} must map to a signature codec"
+            );
+        }
+        // representatives of the direct arms map to their signature codecs
+        #[cfg(feature = "curve25519")]
+        {
+            #[cfg(not(feature = "pqc"))]
+            {
+                assert_eq!(
+                    signature_codec(
+                        &Builder::new(Codec::Ed25519Priv)
+                            .with_key_bytes(&[9u8; 32])
+                            .try_build()
+                            .unwrap()
+                    )
+                    .unwrap(),
+                    Codec::EddsaMsig
+                );
+            }
+            #[cfg(feature = "ml-kem")]
+            assert!(
+                signature_codec(
+                    &Builder::new(Codec::Mlkem768Priv)
+                        .with_key_bytes(&[9u8; 32])
+                        .try_build()
+                        .unwrap()
+                )
+                .is_err(),
+                "a KEM key cannot sign"
+            );
+        }
+        #[cfg(feature = "xmss")]
+        assert_eq!(
+            signature_codec(
+                &Builder::new(Codec::XmssSha216256Priv)
+                    .with_key_bytes(&[9u8; 32])
+                    .try_build()
+                    .unwrap()
+            )
+            .unwrap(),
+            Codec::XmssSha216256Msig
+        );
+        #[cfg(feature = "lamport")]
+        {
+            assert_eq!(
+                signature_codec(
+                    &Builder::new_from_random_bytes(Codec::LamportBlake3512Priv, &mut rng)
+                        .unwrap()
+                        .try_build()
+                        .unwrap()
+                )
+                .unwrap(),
+                Codec::LamportBlake3512Sig
+            );
+            assert_eq!(
+                signature_codec(
+                    &Builder::new_from_random_bytes_with_depth(
+                        Codec::LamportMerkleBlake3512Priv,
+                        1,
+                        &mut rng
+                    )
+                    .unwrap()
+                    .try_build()
+                    .unwrap()
+                )
+                .unwrap(),
+                Codec::LamportMerkleBlake3512Sig
+            );
+        }
+        #[cfg(feature = "ml-dsa")]
+        assert_eq!(
+            signature_codec(
+                &Builder::new_from_random_bytes(Codec::MlDsa65Priv, &mut rng)
+                    .unwrap()
+                    .try_build()
+                    .unwrap()
+            )
+            .unwrap(),
+            Codec::MlDsa65Msig
+        );
+        #[cfg(feature = "frodokem")]
+        assert!(
+            signature_codec(
+                &Builder::new_from_random_bytes(Codec::FrodoKem640AesPriv, &mut rng)
+                    .unwrap()
+                    .try_build()
+                    .unwrap()
+            )
+            .is_err(),
+            "a KEM key cannot sign"
+        );
     }
 }

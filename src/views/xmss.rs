@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! XMSS-SHA2_10/16/20_256 stateful hash-based signature multikey view; RFC 8391.
 //!
-//! XMSS is stateful: every signature consumes a one-time leaf `index` that must
-//! never be reused. [`SignView::sign`] embeds the consumed index in the returned
-//! [`Multisig`](multi_sig::Multisig) as [`multi_sig::AttrId::SigIndex`], so the index travels with
-//! the signature (e.g. into a provenance log, where monotonicity is enforced).
+//! Every XMSS signature consumes a one-time leaf of the signer's Merkle tree,
+//! and a consumed leaf must never be reused — a reused leaf breaks the
+//! one-time security of the hash-based scheme. The wire signature and the
+//! advanced secret key are one unit: whoever holds the signature must hold the
+//! secret key state advanced past the leaf it spent.
 //!
-//! NOTE: this view signs at whatever index the stored secret key currently holds;
-//! it does NOT persist the advanced secret key. The authoritative advance-and-
-//! persist is owned by the keystore (`bs-keystore`), which calls
-//! [`SignView::sign_advance`] to obtain both the signature and the advanced
-//! secret key in one step.
+//! Because plain signing cannot hand back that advanced state, the view
+//! refuses it: [`SignView::sign`] reports the key as stateful, and
+//! [`SignView::sign_advance`] is the only signing path. It returns the
+//! signature and the advanced secret key together, and the caller (keystore)
+//! must persist the advanced key so the consumed leaf index is never reused.
+//!
+//! The consumed leaf index also travels with the signature as
+//! [`multi_sig::AttrId::SigIndex`], so the index is auditable (e.g. in a
+//! provenance log, where monotonicity is enforced).
 
 use crate::views::dispatch::{dispatch_attr_view, dispatch_data_view, public_form};
 use crate::{
@@ -150,7 +155,7 @@ fn public_codec(codec: Codec) -> Result<Codec, Error> {
     }
 }
 
-fn msig_codec(codec: Codec) -> Result<Codec, Error> {
+pub(crate) fn msig_codec(codec: Codec) -> Result<Codec, Error> {
     match codec {
         Codec::XmssSha210256Priv => Ok(Codec::XmssSha210256Msig),
         Codec::XmssSha216256Priv => Ok(Codec::XmssSha216256Msig),
@@ -325,22 +330,20 @@ impl<'a> FingerprintView for View<'a> {
 }
 
 impl<'a> SignView for View<'a> {
+    /// Not supported for XMSS keys: signing consumes a one-time leaf and the
+    /// caller must persist the advanced state, or the next signature reuses
+    /// the consumed leaf's one-time key. Use [`SignView::sign_advance`].
     fn sign(
         &self,
-        msg: &[u8],
-        combined: bool,
+        _msg: &[u8],
+        _combined: bool,
         _scheme: Option<u8>,
     ) -> Result<multi_sig::Multisig, Error> {
-        let attr = dispatch_attr_view(self.mk)?;
-        if !attr.is_secret_key() {
-            return Err(SignError::NotSigningKey.into());
-        }
-        let secret_bytes = {
-            let kd = dispatch_data_view(self.mk)?;
-            kd.secret_bytes()?
-        };
-        let sig = sign_bytes(self.mk.codec, secret_bytes.as_slice(), msg)?;
-        build_multisig(self.mk.codec, &sig, msg, combined)
+        Err(Error::UnsupportedAlgorithm(
+            "XMSS keys are stateful; use sign_advance to consume a leaf and persist the advanced \
+             state"
+                .into(),
+        ))
     }
 
     /// Sign `msg` and return the Multisig AND the advanced Multikey. The caller
@@ -406,6 +409,39 @@ mod tests {
     #[cfg(feature = "slow-tests")]
     use crate::ViewBuilder;
 
+    // plain-sign refusal on a fixture key, with no XMSS signing (the slow
+    // part): the key decodes from hardcoded multikey wire bytes shaped like
+    // a fresh XMSS-SHA2_10_256 private key in the RFC 8391 layout (OID
+    // 0x00000001, leaf index 0), and the seed and root bytes beyond the
+    // header are fixture filler the refusal never parses. Compiled out under
+    // the `pqc` profile, which excludes every XMSS row.
+    #[cfg(all(test, not(feature = "pqc")))]
+    #[test]
+    fn test_xmss_plain_sign_refused() {
+        use crate::{Error, Multikey, ViewBuilder};
+
+        let wire = hex::decode(
+            "ba24da2600010188010000000100000000\
+             000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\
+             202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f\
+             404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f\
+             808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+        )
+        .unwrap();
+        let mk = Multikey::try_from(wire.as_slice()).unwrap();
+        let err = ViewBuilder::new(&mk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign(b"provenance entry bytes", false, None)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(err, Error::UnsupportedAlgorithm(_)),
+            "plain XMSS signing must refuse with UnsupportedAlgorithm, got {err:?}"
+        );
+    }
+
     #[cfg(feature = "slow-tests")]
     #[test]
     fn test_xmss_sign_verify_and_index() {
@@ -423,11 +459,21 @@ mod tests {
             .unwrap();
 
         let msg = b"provenance entry bytes";
-        let ms = ViewBuilder::new(&sk)
+        // Plain signing is refused: the leaf advance must be persisted.
+        assert!(
+            ViewBuilder::new(&sk)
+                .sign()
+                .build()
+                .unwrap()
+                .sign(msg, false, None)
+                .is_err()
+        );
+
+        let (ms, advanced) = ViewBuilder::new(&sk)
             .sign()
             .build()
             .unwrap()
-            .sign(msg, false, None)
+            .sign_advance(msg, false, None)
             .unwrap();
         // the consumed leaf index (0) travels with the signature
         assert_eq!(ms.sig_index(), Some(0));
@@ -455,6 +501,36 @@ mod tests {
                 .verify(&ms, Some(b"tampered"))
                 .is_err()
         );
+
+        // the advanced key's index moved from the original state
+        let sk_bytes = ViewBuilder::new(&sk)
+            .data()
+            .build()
+            .unwrap()
+            .secret_bytes()
+            .unwrap();
+        let advanced_bytes = ViewBuilder::new(&advanced)
+            .data()
+            .build()
+            .unwrap()
+            .secret_bytes()
+            .unwrap();
+        assert_eq!(xmss_wrapper::current_index(&sk_bytes).unwrap(), 0);
+        assert_eq!(xmss_wrapper::current_index(&advanced_bytes).unwrap(), 1);
+        // the advanced key signs the next leaf (index 1)
+        let (ms1, _advanced2) = ViewBuilder::new(&advanced)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(b"second", false, None)
+            .unwrap();
+        assert_eq!(ms1.sig_index(), Some(1));
+        ViewBuilder::new(&pk)
+            .verify()
+            .build()
+            .unwrap()
+            .verify(&ms1, Some(b"second"))
+            .unwrap();
     }
 
     #[cfg(feature = "slow-tests")]
@@ -481,5 +557,14 @@ mod tests {
             .secret_bytes()
             .unwrap();
         assert_eq!(xmss_wrapper::current_index(&advanced_bytes).unwrap(), 1);
+        // plain signing on the advanced key is refused too
+        assert!(
+            ViewBuilder::new(&advanced)
+                .sign()
+                .build()
+                .unwrap()
+                .sign(b"second", false, None)
+                .is_err()
+        );
     }
 }

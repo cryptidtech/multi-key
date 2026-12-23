@@ -7,20 +7,23 @@
 //! convention for keys that share a codec.
 
 use multi_codec::Codec;
+#[cfg(not(feature = "pqc"))]
 use multi_hash::{Multihash, mh};
-use multi_key::{
-    AttrId, AttrView, Builder, ConvView, DataView, Error, FingerprintView, Multikey, SignView,
-    VerifyView, ViewBuilder,
-};
+use multi_key::{AttrId, Builder, Error, Multikey, SignView, VerifyView, ViewBuilder};
+#[cfg(not(feature = "pqc"))]
+use multi_key::{AttrView, ConvView, DataView, FingerprintView};
 use multi_sig::Multisig;
 use multi_trait::Null;
 use multi_util::CodecInfo;
+#[cfg(not(feature = "pqc"))]
 use ssh_key::{PrivateKey, PublicKey};
+#[cfg(not(feature = "pqc"))]
 use zeroize::Zeroizing;
 
 /// The raw `KeyType` attribute byte of `mk`, or 0 (public) when the
 /// attribute is absent or empty, per the byte convention from
 /// provenance-specifications#4.
+#[cfg(not(feature = "pqc"))]
 fn key_type_byte(mk: &Multikey) -> u8 {
     mk.attributes
         .get(&AttrId::KeyType)
@@ -41,10 +44,12 @@ fn algorithm_name(mk: &Multikey) -> Result<&str, Error> {
 
 /// An attributes view over a custom key, reporting the key type byte
 /// convention: absent or 0 means public, 1 means secret.
+#[cfg(not(feature = "pqc"))]
 struct CustomAttrs {
     key_type: u8,
 }
 
+#[cfg(not(feature = "pqc"))]
 impl AttrView for CustomAttrs {
     fn is_encrypted(&self) -> bool {
         false
@@ -64,10 +69,12 @@ impl AttrView for CustomAttrs {
 }
 
 /// A view over the key data of a custom key.
+#[cfg(not(feature = "pqc"))]
 struct CustomData {
     key_bytes: Vec<u8>,
 }
 
+#[cfg(not(feature = "pqc"))]
 impl DataView for CustomData {
     fn key_bytes(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         Ok(Zeroizing::new(self.key_bytes.clone()))
@@ -81,11 +88,13 @@ impl DataView for CustomData {
 /// A conversion view over a custom key. Per the byte convention from
 /// provenance-specifications#4, a secret (key type 1) custom key converts
 /// to its public form by storing key type 0.
+#[cfg(not(feature = "pqc"))]
 struct CustomConv {
     key_type: u8,
     key: Multikey,
 }
 
+#[cfg(not(feature = "pqc"))]
 impl ConvView for CustomConv {
     fn to_public_key(&self) -> Result<Multikey, Error> {
         if self.key_type != 1 {
@@ -113,10 +122,12 @@ impl ConvView for CustomConv {
 }
 
 /// A fingerprint view over a custom key: the hash of the key data bytes.
+#[cfg(not(feature = "pqc"))]
 struct CustomFingerprint {
     key_bytes: Vec<u8>,
 }
 
+#[cfg(not(feature = "pqc"))]
 impl FingerprintView for CustomFingerprint {
     fn fingerprint(&self, hash: Codec) -> Result<Multihash, Error> {
         let mut b = mh::Builder::new(hash)?;
@@ -152,6 +163,7 @@ impl VerifyView for NamedVerify {
 
 /// A factory for the basic-attributes view kind. It serves the key's
 /// protocol, which it identifies through the `AlgorithmName` attribute.
+#[cfg(not(feature = "pqc"))]
 fn attr_factory<'a>(mk: &'a Multikey) -> Result<Box<dyn AttrView + 'a>, Error> {
     algorithm_name(mk)?;
     Ok(Box::new(CustomAttrs {
@@ -160,6 +172,7 @@ fn attr_factory<'a>(mk: &'a Multikey) -> Result<Box<dyn AttrView + 'a>, Error> {
 }
 
 /// A factory for the key-data view kind.
+#[cfg(not(feature = "pqc"))]
 fn data_factory<'a>(mk: &'a Multikey) -> Result<Box<dyn DataView + 'a>, Error> {
     let key_bytes = mk
         .attributes
@@ -171,6 +184,7 @@ fn data_factory<'a>(mk: &'a Multikey) -> Result<Box<dyn DataView + 'a>, Error> {
 
 /// A factory for the key-conversion view kind. It serves the key's
 /// protocol, which it identifies through the `AlgorithmName` attribute.
+#[cfg(not(feature = "pqc"))]
 fn conv_factory<'a>(mk: &'a Multikey) -> Result<Box<dyn ConvView + 'a>, Error> {
     algorithm_name(mk)?;
     Ok(Box::new(CustomConv {
@@ -180,6 +194,7 @@ fn conv_factory<'a>(mk: &'a Multikey) -> Result<Box<dyn ConvView + 'a>, Error> {
 }
 
 /// A factory for the fingerprint view kind.
+#[cfg(not(feature = "pqc"))]
 fn fingerprint_factory<'a>(mk: &'a Multikey) -> Result<Box<dyn FingerprintView + 'a>, Error> {
     let key_bytes = mk
         .attributes
@@ -316,6 +331,9 @@ fn test_empty_algorithm_name_is_accepted() {
 
 /// Test that custom-key views build through the `ViewBuilder` with a
 /// registered local factory per kind: attr, data, conv, and fingerprint.
+/// Test that a custom `Codec::Identity` key dispatches to the caller's
+/// registered codec factories for every view it supports.
+#[cfg(not(feature = "pqc"))]
 #[test]
 fn test_custom_key_factory_dispatch() {
     let mk = decoded_custom_key("my-protocol", 1);

@@ -187,7 +187,7 @@ mod tests {
         want.extend(Vec::<u8>::from(Varbytes::new(n.nonce.clone())));
         assert_eq!(Vec::<u8>::from(&n), want);
     }
-    #[cfg(feature = "curve25519")]
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
     use crate::{ViewBuilder, mk};
 
     #[test]
@@ -223,6 +223,7 @@ mod tests {
         assert_eq!(n, EncodedNonce::try_from(s.as_str()).unwrap());
     }
 
+    #[cfg(not(feature = "pqc"))]
     #[cfg(feature = "curve25519")]
     #[test]
     fn test_nonce_multisig_roundtrip() {

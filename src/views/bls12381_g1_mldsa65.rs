@@ -249,7 +249,7 @@ impl<'a> VerifyView for View<'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "pqc")))]
 mod tests {
     use super::*;
     use crate::ViewBuilder;

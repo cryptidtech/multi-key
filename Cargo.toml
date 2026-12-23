@@ -11,7 +11,7 @@ name = "multi-key"
 readme = "README.md"
 repository = "https://github.com/cryptidtech/multi-key.git"
 rust-version = "1.99"
-version = "4.0.1"
+version = "5.0.0"
 
 [features]
 # Each algorithm or curve is its own feature, so callers compile in only the
@@ -147,20 +147,18 @@ secp256k1 = ["aead", "dep:elliptic-curve", "dep:k256"]
 serde = ["dep:serde", "multi-codec/serde", "multi-hash/serde", "multi-sig/serde", "multi-util/serde"]
 # SLH-DSA (FIPS 205) signing keys.
 slh-dsa = ["dep:getrandom", "dep:slh-dsa"]
+# Post-quantum-first profile: rejects the classical schemes (Ed25519, X25519,
+# secp256k1, the NIST curves, RSA, BLS12-381), every classical+PQ hybrid, the
+# 256-bit Lamport / Merkle-Lamport rows, and XMSS on key generation and view
+# dispatch, keeping only the post-quantum schemes and the 384/512-bit
+# hash-based keys. Mirrors the `multi-sig` `pqc` gate. Forwarded to the
+# `pqc` features of `multi-hash` and `multi-sig`.
+pqc = ["multi-hash/pqc", "multi-sig/pqc"]
 # Tests that take over 60 seconds in a native debug build (SLH-DSA, Classic
 # McEliece, XMSS). Held out of the standard native test run; the CI test jobs
-# never enable this gate. Budget measurements: docs/ci-test-budget.md. Run the
-# full suite with `cargo test --features slow-tests`.
+# never enable this gate. Run the full suite with `cargo test --features
+# slow-tests`.
 slow-tests = []
-# Tests slower than 60 s under the emulated qemu-riscv64 debug build but fast
-# natively. Held out of the standard emulated riscv64gc run to keep it under
-# five minutes. Run the full emulated suite with `--features slow-tests-riscv`
-# and the riscv64gc target.
-slow-tests-riscv = []
-# The equivalent emulated aarch64 hold-out, keeping the standard emulated
-# aarch64 run under five minutes. Enable with `--features slow-tests-aarch64`
-# and the aarch64 target.
-slow-tests-aarch64 = []
 # Streamlined NTRU Prime sealing keys.
 sntrup = ["aead", "dep:blake3", "dep:sntrup"]
 # Standard library support, forwarded to the family dependencies. The crate
@@ -222,9 +220,9 @@ lamport_signature_plus = { version = "0.5.0", optional = true }
 ml-dsa = { version = "0.1.1", optional = true }
 ml-kem = { version = "0.3", optional = true }
 multi-base = { version = "1.1", default-features = false }
-multi-codec = { version = "4.1", default-features = false }
-multi-hash = { version = "5", default-features = false }
-multi-sig = { version = "4", default-features = false }
+multi-codec = { version = "4.2", default-features = false }
+multi-hash = { version = "5.1", default-features = false }
+multi-sig = { version = "4.1", default-features = false }
 multi-trait = { version = "1.1", default-features = false }
 multi-util = { version = "3", default-features = false }
 p256 = { version = "0.14", features = ["ecdsa", "ecdh"], optional = true }
@@ -278,7 +276,7 @@ vbare-compiler = { version = "0.2", optional = true }
 ciborium = "0.2"
 criterion = { version = "0.8", features = ["html_reports"] }
 # the hash families the tests fingerprint keys with
-multi-hash = { version = "5", default-features = false, features = ["blake2", "sha3"] }
+multi-hash = { version = "5.1", default-features = false, features = ["blake2", "sha3"] }
 postcard = { version = "1", features = ["use-std"] }
 proptest = "1.11"
 serde_json = "1.0"

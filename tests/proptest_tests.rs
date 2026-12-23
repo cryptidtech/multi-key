@@ -2,12 +2,15 @@
 //! Property-based tests for multi-key
 #![cfg(feature = "curve25519")]
 
+#[cfg(not(feature = "pqc"))]
 use multi_codec::Codec;
+#[cfg(not(feature = "pqc"))]
 use multi_key::Builder;
+#[cfg(not(feature = "pqc"))]
 use proptest::prelude::*;
 
 /// Property: Multikey encoding and decoding should roundtrip
-#[cfg(feature = "secp256k1")]
+#[cfg(all(feature = "secp256k1", not(feature = "pqc")))]
 #[test]
 fn test_multikey_roundtrip() {
     use multi_key::Multikey;
@@ -30,6 +33,7 @@ fn test_multikey_roundtrip() {
 }
 
 /// Property: Clone produces equal value
+#[cfg(not(feature = "pqc"))]
 #[test]
 fn test_clone_equality() {
     proptest!(|(_unit in 0..1u8)| {

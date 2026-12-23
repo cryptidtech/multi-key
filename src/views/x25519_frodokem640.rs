@@ -380,7 +380,7 @@ impl<'a> OpenView for View<'a> {
     }
 }
 
-#[cfg(all(test, feature = "slow-tests-riscv"))]
+#[cfg(all(test, not(feature = "pqc")))]
 mod tests {
     use super::*;
     use crate::ViewBuilder;

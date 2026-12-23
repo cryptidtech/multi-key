@@ -53,12 +53,32 @@ impl LamportDigest for Blake3_256Digest {
     }
 }
 
+/// BLAKE3 squeezed to the full 64-byte width; the 512-bit member of the
+/// BLAKE3 Lamport families. The 256-bit default output is too short to meet
+/// the 384/512-bit post-quantum margin this profile keeps.
+#[derive(Copy, Clone, Debug, Default)]
+pub(crate) struct Blake3_512Digest;
+
+impl LamportDigest for Blake3_512Digest {
+    fn digest_size_in_bits() -> usize {
+        512
+    }
+    fn digest(data: &[u8]) -> Vec<u8> {
+        let mut out = vec![0u8; 64];
+        blake3::Hasher::new()
+            .update(data)
+            .finalize_xof()
+            .fill(&mut out);
+        out
+    }
+}
+
 mod lamport_wrapper {
     use super::{
-        Blake2b512Digest, Blake2s256Digest, Blake3_256Digest, LamportDigest, Sha2_256Digest,
-        Sha2_384Digest, Sha2_512Digest, Sha3_256Digest, Sha3_384Digest, Sha3_512Digest,
-        Shake128Digest, Shake256Digest, Signature, SigningKey, SigningKeyShare, VerifyingKey,
-        Zeroizing, generate_keys,
+        Blake2b512Digest, Blake2s256Digest, Blake3_256Digest, Blake3_512Digest, LamportDigest,
+        Sha2_256Digest, Sha2_384Digest, Sha2_512Digest, Sha3_256Digest, Sha3_384Digest,
+        Sha3_512Digest, Shake128Digest, Shake256Digest, Signature, SigningKey, SigningKeyShare,
+        VerifyingKey, Zeroizing, generate_keys,
     };
 
     pub fn keypair<T: LamportDigest>() -> (Vec<u8>, Zeroizing<Vec<u8>>) {
@@ -213,6 +233,15 @@ mod lamport_wrapper {
         share_sign_blake3_256
     );
     variant!(
+        Blake3_512Digest,
+        keypair_blake3_512,
+        public_from_private_blake3_512,
+        sign_blake3_512,
+        verify_blake3_512,
+        split_blake3_512,
+        share_sign_blake3_512
+    );
+    variant!(
         Shake128Digest,
         keypair_shake_128,
         public_from_private_shake_128,
@@ -244,6 +273,7 @@ fn is_lamport_priv(codec: Codec) -> bool {
             | Codec::LamportBlake2B512Priv
             | Codec::LamportBlake2S256Priv
             | Codec::LamportBlake3256Priv
+            | Codec::LamportBlake3512Priv
             | Codec::LamportShake128Priv
             | Codec::LamportShake256Priv
     )
@@ -261,6 +291,7 @@ fn is_lamport_pub(codec: Codec) -> bool {
             | Codec::LamportBlake2B512Pub
             | Codec::LamportBlake2S256Pub
             | Codec::LamportBlake3256Pub
+            | Codec::LamportBlake3512Pub
             | Codec::LamportShake128Pub
             | Codec::LamportShake256Pub
     )
@@ -277,13 +308,14 @@ fn public_codec(codec: Codec) -> Result<Codec, Error> {
         Codec::LamportBlake2B512Priv => Ok(Codec::LamportBlake2B512Pub),
         Codec::LamportBlake2S256Priv => Ok(Codec::LamportBlake2S256Pub),
         Codec::LamportBlake3256Priv => Ok(Codec::LamportBlake3256Pub),
+        Codec::LamportBlake3512Priv => Ok(Codec::LamportBlake3512Pub),
         Codec::LamportShake128Priv => Ok(Codec::LamportShake128Pub),
         Codec::LamportShake256Priv => Ok(Codec::LamportShake256Pub),
         _ => Err(ConversionsError::SecretKeyFailure("not a Lamport private key".into()).into()),
     }
 }
 
-fn sig_codec(codec: Codec) -> Result<Codec, Error> {
+pub(crate) fn sig_codec(codec: Codec) -> Result<Codec, Error> {
     match codec {
         Codec::LamportSha3256Priv => Ok(Codec::LamportSha3256Sig),
         Codec::LamportSha3384Priv => Ok(Codec::LamportSha3384Sig),
@@ -294,6 +326,7 @@ fn sig_codec(codec: Codec) -> Result<Codec, Error> {
         Codec::LamportBlake2B512Priv => Ok(Codec::LamportBlake2B512Sig),
         Codec::LamportBlake2S256Priv => Ok(Codec::LamportBlake2S256Sig),
         Codec::LamportBlake3256Priv => Ok(Codec::LamportBlake3256Sig),
+        Codec::LamportBlake3512Priv => Ok(Codec::LamportBlake3512Sig),
         Codec::LamportShake128Priv => Ok(Codec::LamportShake128Sig),
         Codec::LamportShake256Priv => Ok(Codec::LamportShake256Sig),
         _ => Err(SignError::NotSigningKey.into()),
@@ -311,6 +344,7 @@ fn public_from_private(codec: Codec, secret: &[u8]) -> Result<Vec<u8>, Error> {
         Codec::LamportBlake2B512Priv => lamport_wrapper::public_from_private_blake2b_512(secret),
         Codec::LamportBlake2S256Priv => lamport_wrapper::public_from_private_blake2s_256(secret),
         Codec::LamportBlake3256Priv => lamport_wrapper::public_from_private_blake3_256(secret),
+        Codec::LamportBlake3512Priv => lamport_wrapper::public_from_private_blake3_512(secret),
         Codec::LamportShake128Priv => lamport_wrapper::public_from_private_shake_128(secret),
         Codec::LamportShake256Priv => lamport_wrapper::public_from_private_shake_256(secret),
         _ => {
@@ -333,6 +367,7 @@ fn keypair(codec: Codec) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Error> {
         Codec::LamportBlake2B512Priv => Ok(lamport_wrapper::keypair_blake2b_512()),
         Codec::LamportBlake2S256Priv => Ok(lamport_wrapper::keypair_blake2s_256()),
         Codec::LamportBlake3256Priv => Ok(lamport_wrapper::keypair_blake3_256()),
+        Codec::LamportBlake3512Priv => Ok(lamport_wrapper::keypair_blake3_512()),
         Codec::LamportShake128Priv => Ok(lamport_wrapper::keypair_shake_128()),
         Codec::LamportShake256Priv => Ok(lamport_wrapper::keypair_shake_256()),
         _ => Err(ConversionsError::SecretKeyFailure("not a Lamport private key".into()).into()),
@@ -350,6 +385,7 @@ fn sign_bytes(codec: Codec, secret: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error>
         Codec::LamportBlake2B512Priv => lamport_wrapper::sign_blake2b_512(secret, msg),
         Codec::LamportBlake2S256Priv => lamport_wrapper::sign_blake2s_256(secret, msg),
         Codec::LamportBlake3256Priv => lamport_wrapper::sign_blake3_256(secret, msg),
+        Codec::LamportBlake3512Priv => lamport_wrapper::sign_blake3_512(secret, msg),
         Codec::LamportShake128Priv => lamport_wrapper::sign_shake_128(secret, msg),
         Codec::LamportShake256Priv => lamport_wrapper::sign_shake_256(secret, msg),
         _ => return Err(SignError::NotSigningKey.into()),
@@ -368,6 +404,7 @@ fn verify_bytes(codec: Codec, pub_bytes: &[u8], sig: &[u8], msg: &[u8]) -> Resul
         Codec::LamportBlake2B512Pub => lamport_wrapper::verify_blake2b_512(pub_bytes, sig, msg),
         Codec::LamportBlake2S256Pub => lamport_wrapper::verify_blake2s_256(pub_bytes, sig, msg),
         Codec::LamportBlake3256Pub => lamport_wrapper::verify_blake3_256(pub_bytes, sig, msg),
+        Codec::LamportBlake3512Pub => lamport_wrapper::verify_blake3_512(pub_bytes, sig, msg),
         Codec::LamportShake128Pub => lamport_wrapper::verify_shake_128(pub_bytes, sig, msg),
         Codec::LamportShake256Pub => lamport_wrapper::verify_shake_256(pub_bytes, sig, msg),
         _ => return Err(VerifyError::BadSignature("not a Lamport public key".into()).into()),
@@ -387,13 +424,14 @@ fn is_lamport_priv_share(codec: Codec) -> bool {
             | Codec::LamportBlake2B512PrivShare
             | Codec::LamportBlake2S256PrivShare
             | Codec::LamportBlake3256PrivShare
+            | Codec::LamportBlake3512PrivShare
             | Codec::LamportShake128PrivShare
             | Codec::LamportShake256PrivShare
     )
 }
 
 /// Map a Lamport signing key/key-share codec to its signature-share codec.
-fn share_sig_codec(codec: Codec) -> Result<Codec, Error> {
+pub(crate) fn share_sig_codec(codec: Codec) -> Result<Codec, Error> {
     match codec {
         Codec::LamportSha3256PrivShare => Ok(Codec::LamportSha3256SigShare),
         Codec::LamportSha3384PrivShare => Ok(Codec::LamportSha3384SigShare),
@@ -404,6 +442,7 @@ fn share_sig_codec(codec: Codec) -> Result<Codec, Error> {
         Codec::LamportBlake2B512PrivShare => Ok(Codec::LamportBlake2B512SigShare),
         Codec::LamportBlake2S256PrivShare => Ok(Codec::LamportBlake2S256SigShare),
         Codec::LamportBlake3256PrivShare => Ok(Codec::LamportBlake3256SigShare),
+        Codec::LamportBlake3512PrivShare => Ok(Codec::LamportBlake3512SigShare),
         Codec::LamportShake128PrivShare => Ok(Codec::LamportShake128SigShare),
         Codec::LamportShake256PrivShare => Ok(Codec::LamportShake256SigShare),
         _ => Err(SignError::NotSigningKey.into()),
@@ -422,6 +461,7 @@ fn priv_share_codec(codec: Codec) -> Result<Codec, Error> {
         Codec::LamportBlake2B512Priv => Ok(Codec::LamportBlake2B512PrivShare),
         Codec::LamportBlake2S256Priv => Ok(Codec::LamportBlake2S256PrivShare),
         Codec::LamportBlake3256Priv => Ok(Codec::LamportBlake3256PrivShare),
+        Codec::LamportBlake3512Priv => Ok(Codec::LamportBlake3512PrivShare),
         Codec::LamportShake128Priv => Ok(Codec::LamportShake128PrivShare),
         Codec::LamportShake256Priv => Ok(Codec::LamportShake256PrivShare),
         _ => Err(ThresholdError::NotASecretKey.into()),
@@ -444,6 +484,7 @@ fn split_bytes(
         Codec::LamportBlake2B512Priv => lamport_wrapper::split_blake2b_512(secret, t, n),
         Codec::LamportBlake2S256Priv => lamport_wrapper::split_blake2s_256(secret, t, n),
         Codec::LamportBlake3256Priv => lamport_wrapper::split_blake3_256(secret, t, n),
+        Codec::LamportBlake3512Priv => lamport_wrapper::split_blake3_512(secret, t, n),
         Codec::LamportShake128Priv => lamport_wrapper::split_shake_128(secret, t, n),
         Codec::LamportShake256Priv => lamport_wrapper::split_shake_256(secret, t, n),
         _ => return Err(ThresholdError::NotASecretKey.into()),
@@ -462,6 +503,7 @@ fn share_sign_bytes(codec: Codec, share: &[u8], msg: &[u8]) -> Result<Vec<u8>, E
         Codec::LamportBlake2B512PrivShare => lamport_wrapper::share_sign_blake2b_512(share, msg),
         Codec::LamportBlake2S256PrivShare => lamport_wrapper::share_sign_blake2s_256(share, msg),
         Codec::LamportBlake3256PrivShare => lamport_wrapper::share_sign_blake3_256(share, msg),
+        Codec::LamportBlake3512PrivShare => lamport_wrapper::share_sign_blake3_512(share, msg),
         Codec::LamportShake128PrivShare => lamport_wrapper::share_sign_shake_128(share, msg),
         Codec::LamportShake256PrivShare => lamport_wrapper::share_sign_shake_256(share, msg),
         _ => return Err(SignError::NotSigningKey.into()),
@@ -684,7 +726,7 @@ pub(crate) fn generate_private_key(codec: Codec) -> Result<Zeroizing<Vec<u8>>, E
     Ok(sk)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "pqc")))]
 mod tests {
     use super::*;
     use crate::Builder as MkBuilder;

@@ -353,6 +353,13 @@ pub enum SignError {
     /// Missing scheme
     #[error("Missing signature scheme")]
     MissingScheme,
+    /// The signing key is spent
+    ///
+    /// Returned when a stateful signing key (a Merkle-Lamport `MtSigningKey`
+    /// or its `MtSigningKeyShare`) has no unused one-time leaf left: every
+    /// leaf has already been consumed by an earlier signature.
+    #[error("Signing key is spent: no unused signing keys remain")]
+    SpentSigningKey,
     /// RNG failure during signing
     ///
     /// Returned when the OS RNG (`getrandom`) fails to produce randomness
