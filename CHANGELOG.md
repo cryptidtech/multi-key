@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.1.0] - 2026-12-23
+
+### Added
+
+- `ThresholdView::split_with_rng`: the recovery split with caller entropy. The method carries the `threshold`/`limit` parameters of `split` plus `rng: &mut dyn CryptoRng` as the trailing parameter and reports the same errors. The Lamport and merkle-Lamport views override the default to draw every random choice of the share mint from `rng`, so two splits of one key with identically-seeded generators produce identical share material; every other view keeps the `split` behavior through the default body.
+
+### Fixed
+
+- `Builder::new_from_random_bytes_with_depth` honors its `rng` parameter: the tree mint draws its entropy from the generator the caller passes instead of ignoring it, so two calls with identically-seeded generators produce the same key. The signature does not change.
+
+### Tests
+
+- The six payload sigils of the `0xd04034`–`0xd04039` block are pinned: one equality test per constant against the `code()` of its multi-codec table row (`threshold-participant`, `threshold-participants`, `keysplit-scheme`, `keysplit-dual-payload`, `keysplit-share-payload`, and `bls12_381-key-threshold-data`), each under the same `cfg` gate as its constant.
+
 ## [5.0.0] - 2026-12-22
 
 ### Security
