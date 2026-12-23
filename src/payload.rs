@@ -259,3 +259,65 @@ pub(crate) fn unwrap_body(bytes: &[u8], sigil: u64) -> Result<&[u8], Error> {
     }
     Ok(&ptr[..size])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use multi_codec::Codec;
+
+    /// The threshold participant record sigil matches its multi-codec table
+    /// row `threshold-participant` 0xd04034.
+    #[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+    #[test]
+    fn threshold_participant_sigil_matches_table_row() {
+        assert_eq!(
+            THRESHOLD_PARTICIPANT_SIGIL,
+            Codec::ThresholdParticipant.code()
+        );
+    }
+
+    /// The marker participant registry sigil matches its multi-codec table
+    /// row `threshold-participants` 0xd04035.
+    #[test]
+    fn threshold_participants_sigil_matches_table_row() {
+        assert_eq!(
+            THRESHOLD_PARTICIPANTS_SIGIL,
+            Codec::ThresholdParticipants.code()
+        );
+    }
+
+    /// The key-split scheme sigil matches its multi-codec table row
+    /// `keysplit-scheme` 0xd04036.
+    #[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+    #[test]
+    fn keysplit_scheme_sigil_matches_table_row() {
+        assert_eq!(KEYSPLIT_SCHEME_SIGIL, Codec::KeysplitScheme.code());
+    }
+
+    /// The key-split dual payload sigil matches its multi-codec table row
+    /// `keysplit-dual-payload` 0xd04037.
+    #[test]
+    fn keysplit_dual_payload_sigil_matches_table_row() {
+        assert_eq!(
+            KEYSPLIT_DUAL_PAYLOAD_SIGIL,
+            Codec::KeysplitDualPayload.code()
+        );
+    }
+
+    /// The key-split share payload sigil matches its multi-codec table row
+    /// `keysplit-share-payload` 0xd04038.
+    #[test]
+    fn keysplit_share_payload_sigil_matches_table_row() {
+        assert_eq!(
+            KEYSPLIT_SHARE_PAYLOAD_SIGIL,
+            Codec::KeysplitSharePayload.code()
+        );
+    }
+
+    /// The BLS key threshold data sigil matches its multi-codec table row
+    /// `bls12_381-key-threshold-data` 0xd04039.
+    #[test]
+    fn threshold_data_sigil_matches_table_row() {
+        assert_eq!(THRESHOLD_DATA_SIGIL, Codec::Bls12381KeyThresholdData.code());
+    }
+}

@@ -1210,7 +1210,8 @@ impl Builder {
                 | Codec::LamportMerkleShake128Priv
                 | Codec::LamportMerkleShake256Priv,
                 _,
-            ) => lamport_merkle::generate_private_key_with_depth(codec, 1)?.to_vec(),
+            ) => lamport_merkle::generate_private_key_with_depth(codec, 1, &mut rand::rng())?
+                .to_vec(),
             #[cfg(feature = "xmss")]
             (Codec::XmssSha210256Priv | Codec::XmssSha216256Priv | Codec::XmssSha220256Priv, _) => {
                 xmss::generate_private_key(codec)?.to_vec()
@@ -1259,12 +1260,14 @@ impl Builder {
     /// new builder for a merkle-tree Lamport key of the given depth (1..=3)
     ///
     /// The depth is validated against the scheme's limit and stamped as the
-    /// `depth` attribute on the built key.
+    /// `depth` attribute on the built key. The tree mint draws its entropy
+    /// from `rng`, so two calls with identically-seeded generators produce
+    /// the same key.
     #[cfg(feature = "lamport")]
     pub fn new_from_random_bytes_with_depth(
         codec: Codec,
         depth: u8,
-        _rng: &mut impl CryptoRng,
+        rng: &mut impl CryptoRng,
     ) -> Result<Self, Error> {
         // under the `pqc` profile the 256-bit Merkle-Lamport rows are rejected
         pqc_gate(codec)?;
@@ -1284,7 +1287,7 @@ impl Builder {
             | Codec::LamportMerkleBlake3512Priv
             | Codec::LamportMerkleShake128Priv
             | Codec::LamportMerkleShake256Priv => {
-                lamport_merkle::generate_private_key_with_depth(codec, depth)?.to_vec()
+                lamport_merkle::generate_private_key_with_depth(codec, depth, rng)?.to_vec()
             }
             _ => return Err(ConversionsError::UnsupportedCodec(codec).into()),
         };

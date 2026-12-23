@@ -19,6 +19,7 @@ use crate::{Error, Multikey};
 use multi_codec::Codec;
 use multi_hash::Multihash;
 use multi_sig::Multisig;
+use rand_core::CryptoRng;
 use zeroize::Zeroizing;
 
 // algorithms implement different sets of view
@@ -303,6 +304,24 @@ pub trait SignView {
 pub trait ThresholdView {
     /// try to split the key into key shares given the threshold and limit
     fn split(&self, threshold: usize, limit: usize) -> Result<Vec<Multikey>, Error>;
+    /// Split the key into key shares with caller-provided entropy: the same
+    /// contract as [`ThresholdView::split`], with every random choice of the
+    /// share mint drawn from `rng` instead of the ambient generator. Two
+    /// calls on the same key whose generators carry the same seed produce
+    /// identical shares.
+    ///
+    /// The default implementation delegates to [`ThresholdView::split`] the
+    /// way `split` runs today; the views whose share mint consumes entropy,
+    /// the Lamport and merkle-Lamport views, override it.
+    fn split_with_rng(
+        &self,
+        threshold: usize,
+        limit: usize,
+        rng: &mut dyn CryptoRng,
+    ) -> Result<Vec<Multikey>, Error> {
+        let _ = rng;
+        self.split(threshold, limit)
+    }
     /// Split with a specific disclosure mode for t/n.
     fn split_with_disclosure(
         &self,

@@ -32,6 +32,7 @@ use lamport_signature_plus::{
 use multi_codec::Codec;
 use multi_hash::{Multihash, mh};
 use multi_sig::{AttrId as MsAttrId, ViewBuilder, ms};
+use rand_core::CryptoRng;
 use zeroize::Zeroizing;
 
 /// The merkle-wrapper sentinel for a share with no unused leaf keys left;
@@ -50,9 +51,13 @@ mod merkle_wrapper {
         Sha2_384Digest, Sha2_512Digest, Sha3_256Digest, Sha3_384Digest, Sha3_512Digest,
         Shake128Digest, Shake256Digest, Zeroizing, generate_mt_keys,
     };
+    use rand_core::CryptoRng;
 
-    pub fn keypair<T: LamportDigest>(depth: u8) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), String> {
-        let (sk, pk) = generate_mt_keys::<T, _>(depth, rand::rng()).map_err(|e| e.to_string())?;
+    pub fn keypair<T: LamportDigest>(
+        depth: u8,
+        rng: &mut dyn CryptoRng,
+    ) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), String> {
+        let (sk, pk) = generate_mt_keys::<T, _>(depth, rng).map_err(|e| e.to_string())?;
         Ok((pk.to_bytes(), Zeroizing::new(sk.to_bytes())))
     }
 
@@ -90,11 +95,10 @@ mod merkle_wrapper {
         secret_key_bytes: &[u8],
         threshold: usize,
         limit: usize,
+        rng: &mut dyn CryptoRng,
     ) -> Result<Vec<Zeroizing<Vec<u8>>>, String> {
         let sk = MtSigningKey::<T>::from_bytes(secret_key_bytes).map_err(|e| e.to_string())?;
-        let shares = sk
-            .split(threshold, limit, rand::rng())
-            .map_err(|e| e.to_string())?;
+        let shares = sk.split(threshold, limit, rng).map_err(|e| e.to_string())?;
         Ok(shares
             .iter()
             .map(|s| Zeroizing::new(s.to_bytes()))
@@ -121,8 +125,11 @@ mod merkle_wrapper {
 
     macro_rules! variant {
         ($digest:ty, $kp:ident, $pfp:ident, $sign:ident, $verify:ident, $split:ident, $share_sign:ident) => {
-            pub fn $kp(depth: u8) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), String> {
-                keypair::<$digest>(depth)
+            pub fn $kp(
+                depth: u8,
+                rng: &mut dyn CryptoRng,
+            ) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), String> {
+                keypair::<$digest>(depth, rng)
             }
             pub fn $pfp(s: &[u8]) -> Result<Vec<u8>, String> {
                 public_from_private::<$digest>(s)
@@ -133,8 +140,13 @@ mod merkle_wrapper {
             pub fn $verify(p: &[u8], s: &[u8], m: &[u8]) -> Result<(), String> {
                 verify::<$digest>(p, s, m)
             }
-            pub fn $split(s: &[u8], t: usize, l: usize) -> Result<Vec<Zeroizing<Vec<u8>>>, String> {
-                split::<$digest>(s, t, l)
+            pub fn $split(
+                s: &[u8],
+                t: usize,
+                l: usize,
+                rng: &mut dyn CryptoRng,
+            ) -> Result<Vec<Zeroizing<Vec<u8>>>, String> {
+                split::<$digest>(s, t, l, rng)
             }
             pub fn $share_sign(
                 s: &[u8],
@@ -484,20 +496,24 @@ fn public_from_private(codec: Codec, secret: &[u8]) -> Result<Vec<u8>, Error> {
     .map_err(|e| ConversionsError::SecretKeyFailure(e).into())
 }
 
-fn keypair(codec: Codec, depth: u8) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Error> {
+fn keypair(
+    codec: Codec,
+    depth: u8,
+    rng: &mut dyn CryptoRng,
+) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Error> {
     match codec {
-        Codec::LamportMerkleSha3256Priv => merkle_wrapper::keypair_256(depth),
-        Codec::LamportMerkleSha3384Priv => merkle_wrapper::keypair_384(depth),
-        Codec::LamportMerkleSha3512Priv => merkle_wrapper::keypair_512(depth),
-        Codec::LamportMerkleSha2256Priv => merkle_wrapper::keypair_sha2_256(depth),
-        Codec::LamportMerkleSha2384Priv => merkle_wrapper::keypair_sha2_384(depth),
-        Codec::LamportMerkleSha2512Priv => merkle_wrapper::keypair_sha2_512(depth),
-        Codec::LamportMerkleBlake2B512Priv => merkle_wrapper::keypair_blake2b_512(depth),
-        Codec::LamportMerkleBlake2S256Priv => merkle_wrapper::keypair_blake2s_256(depth),
-        Codec::LamportMerkleBlake3256Priv => merkle_wrapper::keypair_blake3_256(depth),
-        Codec::LamportMerkleBlake3512Priv => merkle_wrapper::keypair_blake3_512(depth),
-        Codec::LamportMerkleShake128Priv => merkle_wrapper::keypair_shake_128(depth),
-        Codec::LamportMerkleShake256Priv => merkle_wrapper::keypair_shake_256(depth),
+        Codec::LamportMerkleSha3256Priv => merkle_wrapper::keypair_256(depth, rng),
+        Codec::LamportMerkleSha3384Priv => merkle_wrapper::keypair_384(depth, rng),
+        Codec::LamportMerkleSha3512Priv => merkle_wrapper::keypair_512(depth, rng),
+        Codec::LamportMerkleSha2256Priv => merkle_wrapper::keypair_sha2_256(depth, rng),
+        Codec::LamportMerkleSha2384Priv => merkle_wrapper::keypair_sha2_384(depth, rng),
+        Codec::LamportMerkleSha2512Priv => merkle_wrapper::keypair_sha2_512(depth, rng),
+        Codec::LamportMerkleBlake2B512Priv => merkle_wrapper::keypair_blake2b_512(depth, rng),
+        Codec::LamportMerkleBlake2S256Priv => merkle_wrapper::keypair_blake2s_256(depth, rng),
+        Codec::LamportMerkleBlake3256Priv => merkle_wrapper::keypair_blake3_256(depth, rng),
+        Codec::LamportMerkleBlake3512Priv => merkle_wrapper::keypair_blake3_512(depth, rng),
+        Codec::LamportMerkleShake128Priv => merkle_wrapper::keypair_shake_128(depth, rng),
+        Codec::LamportMerkleShake256Priv => merkle_wrapper::keypair_shake_256(depth, rng),
         _ => {
             return Err(ConversionsError::SecretKeyFailure(
                 "not a merkle-Lamport private key".into(),
@@ -561,20 +577,21 @@ fn split_bytes(
     secret: &[u8],
     t: usize,
     n: usize,
+    rng: &mut dyn CryptoRng,
 ) -> Result<Vec<Zeroizing<Vec<u8>>>, Error> {
     match codec {
-        Codec::LamportMerkleSha3256Priv => merkle_wrapper::split_256(secret, t, n),
-        Codec::LamportMerkleSha3384Priv => merkle_wrapper::split_384(secret, t, n),
-        Codec::LamportMerkleSha3512Priv => merkle_wrapper::split_512(secret, t, n),
-        Codec::LamportMerkleSha2256Priv => merkle_wrapper::split_sha2_256(secret, t, n),
-        Codec::LamportMerkleSha2384Priv => merkle_wrapper::split_sha2_384(secret, t, n),
-        Codec::LamportMerkleSha2512Priv => merkle_wrapper::split_sha2_512(secret, t, n),
-        Codec::LamportMerkleBlake2B512Priv => merkle_wrapper::split_blake2b_512(secret, t, n),
-        Codec::LamportMerkleBlake2S256Priv => merkle_wrapper::split_blake2s_256(secret, t, n),
-        Codec::LamportMerkleBlake3256Priv => merkle_wrapper::split_blake3_256(secret, t, n),
-        Codec::LamportMerkleBlake3512Priv => merkle_wrapper::split_blake3_512(secret, t, n),
-        Codec::LamportMerkleShake128Priv => merkle_wrapper::split_shake_128(secret, t, n),
-        Codec::LamportMerkleShake256Priv => merkle_wrapper::split_shake_256(secret, t, n),
+        Codec::LamportMerkleSha3256Priv => merkle_wrapper::split_256(secret, t, n, rng),
+        Codec::LamportMerkleSha3384Priv => merkle_wrapper::split_384(secret, t, n, rng),
+        Codec::LamportMerkleSha3512Priv => merkle_wrapper::split_512(secret, t, n, rng),
+        Codec::LamportMerkleSha2256Priv => merkle_wrapper::split_sha2_256(secret, t, n, rng),
+        Codec::LamportMerkleSha2384Priv => merkle_wrapper::split_sha2_384(secret, t, n, rng),
+        Codec::LamportMerkleSha2512Priv => merkle_wrapper::split_sha2_512(secret, t, n, rng),
+        Codec::LamportMerkleBlake2B512Priv => merkle_wrapper::split_blake2b_512(secret, t, n, rng),
+        Codec::LamportMerkleBlake2S256Priv => merkle_wrapper::split_blake2s_256(secret, t, n, rng),
+        Codec::LamportMerkleBlake3256Priv => merkle_wrapper::split_blake3_256(secret, t, n, rng),
+        Codec::LamportMerkleBlake3512Priv => merkle_wrapper::split_blake3_512(secret, t, n, rng),
+        Codec::LamportMerkleShake128Priv => merkle_wrapper::split_shake_128(secret, t, n, rng),
+        Codec::LamportMerkleShake256Priv => merkle_wrapper::split_shake_256(secret, t, n, rng),
         _ => return Err(ThresholdError::NotASecretKey.into()),
     }
     .map_err(|e| ThresholdError::ShareCombineFailed(e).into())
@@ -828,12 +845,16 @@ impl<'a> VerifyView for View<'a> {
     }
 }
 
-impl<'a> ThresholdView for View<'a> {
-    /// Split a merkle-Lamport signing key into `threshold`-of-`limit` key
-    /// shares. Each returned Multikey is a `LamportMerkle*PrivShare` whose key
-    /// data is a GF(256) share of the whole tree state that can sign
-    /// independently to a signature share.
-    fn split(&self, threshold: usize, limit: usize) -> Result<Vec<Multikey>, Error> {
+impl<'a> View<'a> {
+    /// The split body of the trait's [`split`](ThresholdView::split) and
+    /// [`split_with_rng`](ThresholdView::split_with_rng): `split` runs it with
+    /// the ambient generator, `split_with_rng` with the caller's generator.
+    fn split_key(
+        &self,
+        threshold: usize,
+        limit: usize,
+        rng: &mut dyn CryptoRng,
+    ) -> Result<Vec<Multikey>, Error> {
         if !dispatch_attr_view(self.mk)?.is_secret_key() {
             return Err(ThresholdError::NotASecretKey.into());
         }
@@ -844,7 +865,13 @@ impl<'a> ThresholdView for View<'a> {
         let depth = state_depth(secret_bytes.as_slice())?;
         check_depth_attribute(self.mk, depth)?;
         let share_codec = priv_share_codec(self.mk.codec)?;
-        let shares = split_bytes(self.mk.codec, secret_bytes.as_slice(), threshold, limit)?;
+        let shares = split_bytes(
+            self.mk.codec,
+            secret_bytes.as_slice(),
+            threshold,
+            limit,
+            rng,
+        )?;
         shares
             .into_iter()
             .map(|share| {
@@ -855,6 +882,28 @@ impl<'a> ThresholdView for View<'a> {
                     .try_build()
             })
             .collect()
+    }
+}
+
+impl<'a> ThresholdView for View<'a> {
+    /// Split a merkle-Lamport signing key into `threshold`-of-`limit` key
+    /// shares. Each returned Multikey is a `LamportMerkle*PrivShare` whose key
+    /// data is a GF(256) share of the whole tree state that can sign
+    /// independently to a signature share.
+    fn split(&self, threshold: usize, limit: usize) -> Result<Vec<Multikey>, Error> {
+        self.split_key(threshold, limit, &mut rand::rng())
+    }
+
+    /// Split with the caller's generator: every random choice of the share
+    /// mint draws from `rng`, so two calls on the same key with
+    /// identically-seeded generators produce identical shares.
+    fn split_with_rng(
+        &self,
+        threshold: usize,
+        limit: usize,
+        rng: &mut dyn CryptoRng,
+    ) -> Result<Vec<Multikey>, Error> {
+        self.split_key(threshold, limit, rng)
     }
 
     /// Not supported: merkle-Lamport threshold signing never reconstructs the
@@ -1073,18 +1122,21 @@ fn signing_key_material_size_for(codec: Codec) -> Result<usize, Error> {
 /// symmetry with the other view helpers).
 #[allow(dead_code)]
 pub(crate) fn generate_private_key(codec: Codec) -> Result<Zeroizing<Vec<u8>>, Error> {
-    generate_private_key_with_depth(codec, 1)
+    generate_private_key_with_depth(codec, 1, &mut rand::rng())
 }
 
 /// Generate a merkle-Lamport private key of the given depth (1..=3).
+///
+/// The tree mint draws its entropy from `rng`.
 pub(crate) fn generate_private_key_with_depth(
     codec: Codec,
     depth: u8,
+    rng: &mut dyn CryptoRng,
 ) -> Result<Zeroizing<Vec<u8>>, Error> {
     if !(1..=3).contains(&depth) {
         return Err(ThresholdError::InvalidThresholdLimit(depth as usize, 3).into());
     }
-    let (_pk, sk) = keypair(codec, depth)?;
+    let (_pk, sk) = keypair(codec, depth, rng)?;
     Ok(sk)
 }
 

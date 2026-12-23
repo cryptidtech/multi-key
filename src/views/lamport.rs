@@ -21,6 +21,7 @@ use lamport_signature_plus::{
 use multi_codec::Codec;
 use multi_hash::{Multihash, mh};
 use multi_sig::{ViewBuilder, ms};
+use rand_core::CryptoRng;
 use sha2::{Sha256, Sha384, Sha512};
 use sha3::{Sha3_256, Sha3_384, Sha3_512};
 use shake::{Shake128, Shake256};
@@ -80,6 +81,7 @@ mod lamport_wrapper {
         Sha3_512Digest, Shake128Digest, Shake256Digest, Signature, SigningKey, SigningKeyShare,
         VerifyingKey, Zeroizing, generate_keys,
     };
+    use rand_core::CryptoRng;
 
     pub fn keypair<T: LamportDigest>() -> (Vec<u8>, Zeroizing<Vec<u8>>) {
         let (sk, pk) = generate_keys::<T, _>(rand::rng());
@@ -112,11 +114,10 @@ mod lamport_wrapper {
         secret_key_bytes: &[u8],
         threshold: usize,
         limit: usize,
+        rng: &mut dyn CryptoRng,
     ) -> Result<Vec<Zeroizing<Vec<u8>>>, String> {
         let sk = SigningKey::<T>::from_bytes(secret_key_bytes).map_err(|e| e.to_string())?;
-        let shares = sk
-            .split(threshold, limit, rand::rng())
-            .map_err(|e| e.to_string())?;
+        let shares = sk.split(threshold, limit, rng).map_err(|e| e.to_string())?;
         Ok(shares
             .iter()
             .map(|s| Zeroizing::new(s.to_bytes()))
@@ -142,8 +143,13 @@ mod lamport_wrapper {
             pub fn $verify(p: &[u8], s: &[u8], m: &[u8]) -> Result<(), String> {
                 verify::<$digest>(p, s, m)
             }
-            pub fn $split(s: &[u8], t: usize, l: usize) -> Result<Vec<Zeroizing<Vec<u8>>>, String> {
-                split::<$digest>(s, t, l)
+            pub fn $split(
+                s: &[u8],
+                t: usize,
+                l: usize,
+                rng: &mut dyn CryptoRng,
+            ) -> Result<Vec<Zeroizing<Vec<u8>>>, String> {
+                split::<$digest>(s, t, l, rng)
             }
             pub fn $share_sign(s: &[u8], m: &[u8]) -> Result<Vec<u8>, String> {
                 share_sign::<$digest>(s, m)
@@ -473,20 +479,21 @@ fn split_bytes(
     secret: &[u8],
     t: usize,
     n: usize,
+    rng: &mut dyn CryptoRng,
 ) -> Result<Vec<Zeroizing<Vec<u8>>>, Error> {
     match codec {
-        Codec::LamportSha3256Priv => lamport_wrapper::split_256(secret, t, n),
-        Codec::LamportSha3384Priv => lamport_wrapper::split_384(secret, t, n),
-        Codec::LamportSha3512Priv => lamport_wrapper::split_512(secret, t, n),
-        Codec::LamportSha2256Priv => lamport_wrapper::split_sha2_256(secret, t, n),
-        Codec::LamportSha2384Priv => lamport_wrapper::split_sha2_384(secret, t, n),
-        Codec::LamportSha2512Priv => lamport_wrapper::split_sha2_512(secret, t, n),
-        Codec::LamportBlake2B512Priv => lamport_wrapper::split_blake2b_512(secret, t, n),
-        Codec::LamportBlake2S256Priv => lamport_wrapper::split_blake2s_256(secret, t, n),
-        Codec::LamportBlake3256Priv => lamport_wrapper::split_blake3_256(secret, t, n),
-        Codec::LamportBlake3512Priv => lamport_wrapper::split_blake3_512(secret, t, n),
-        Codec::LamportShake128Priv => lamport_wrapper::split_shake_128(secret, t, n),
-        Codec::LamportShake256Priv => lamport_wrapper::split_shake_256(secret, t, n),
+        Codec::LamportSha3256Priv => lamport_wrapper::split_256(secret, t, n, rng),
+        Codec::LamportSha3384Priv => lamport_wrapper::split_384(secret, t, n, rng),
+        Codec::LamportSha3512Priv => lamport_wrapper::split_512(secret, t, n, rng),
+        Codec::LamportSha2256Priv => lamport_wrapper::split_sha2_256(secret, t, n, rng),
+        Codec::LamportSha2384Priv => lamport_wrapper::split_sha2_384(secret, t, n, rng),
+        Codec::LamportSha2512Priv => lamport_wrapper::split_sha2_512(secret, t, n, rng),
+        Codec::LamportBlake2B512Priv => lamport_wrapper::split_blake2b_512(secret, t, n, rng),
+        Codec::LamportBlake2S256Priv => lamport_wrapper::split_blake2s_256(secret, t, n, rng),
+        Codec::LamportBlake3256Priv => lamport_wrapper::split_blake3_256(secret, t, n, rng),
+        Codec::LamportBlake3512Priv => lamport_wrapper::split_blake3_512(secret, t, n, rng),
+        Codec::LamportShake128Priv => lamport_wrapper::split_shake_128(secret, t, n, rng),
+        Codec::LamportShake256Priv => lamport_wrapper::split_shake_256(secret, t, n, rng),
         _ => return Err(ThresholdError::NotASecretKey.into()),
     }
     .map_err(|e| ThresholdError::ShareCombineFailed(e).into())
@@ -649,11 +656,16 @@ impl<'a> VerifyView for View<'a> {
     }
 }
 
-impl<'a> ThresholdView for View<'a> {
-    /// Split a Lamport signing key into `threshold`-of-`limit` key shares. Each
-    /// returned Multikey is a `Lamport*PrivShare` whose key data is a GF(256)
-    /// Shamir share that can sign independently to a signature share.
-    fn split(&self, threshold: usize, limit: usize) -> Result<Vec<Multikey>, Error> {
+impl<'a> View<'a> {
+    /// The split body of the trait's [`split`](ThresholdView::split) and
+    /// [`split_with_rng`](ThresholdView::split_with_rng): `split` runs it with
+    /// the ambient generator, `split_with_rng` with the caller's generator.
+    fn split_key(
+        &self,
+        threshold: usize,
+        limit: usize,
+        rng: &mut dyn CryptoRng,
+    ) -> Result<Vec<Multikey>, Error> {
         if !dispatch_attr_view(self.mk)?.is_secret_key() {
             return Err(ThresholdError::NotASecretKey.into());
         }
@@ -662,7 +674,13 @@ impl<'a> ThresholdView for View<'a> {
             kd.secret_bytes()?
         };
         let share_codec = priv_share_codec(self.mk.codec)?;
-        let shares = split_bytes(self.mk.codec, secret_bytes.as_slice(), threshold, limit)?;
+        let shares = split_bytes(
+            self.mk.codec,
+            secret_bytes.as_slice(),
+            threshold,
+            limit,
+            rng,
+        )?;
         shares
             .into_iter()
             .map(|share| {
@@ -672,6 +690,27 @@ impl<'a> ThresholdView for View<'a> {
                     .try_build()
             })
             .collect()
+    }
+}
+
+impl<'a> ThresholdView for View<'a> {
+    /// Split a Lamport signing key into `threshold`-of-`limit` key shares. Each
+    /// returned Multikey is a `Lamport*PrivShare` whose key data is a GF(256)
+    /// Shamir share that can sign independently to a signature share.
+    fn split(&self, threshold: usize, limit: usize) -> Result<Vec<Multikey>, Error> {
+        self.split_key(threshold, limit, &mut rand::rng())
+    }
+
+    /// Split with the caller's generator: every random choice of the Shamir
+    /// share mint draws from `rng`, so two calls with identically-seeded
+    /// generators produce identical shares.
+    fn split_with_rng(
+        &self,
+        threshold: usize,
+        limit: usize,
+        rng: &mut dyn CryptoRng,
+    ) -> Result<Vec<Multikey>, Error> {
+        self.split_key(threshold, limit, rng)
     }
 
     /// Not supported: Lamport threshold signing never reconstructs the signing
