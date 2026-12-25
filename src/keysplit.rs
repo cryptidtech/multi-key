@@ -1421,4 +1421,65 @@ mod tests {
             "dual-less gf256 shares recombine without their verifier: {err}"
         );
     }
+
+    // ── MK-16: the secret payloads never print their bytes ───────────────
+
+    /// a share payload the Debug assertions build
+    fn debug_share_payload() -> SharePayload {
+        SharePayload {
+            codec: u64::from(Codec::P256Priv),
+            threshold: 2,
+            limit: 3,
+            scheme: Scheme::Feldman,
+            identifier: vec![0x01; 32],
+            value: Zeroizing::new(vec![0x02; 32]),
+            verifiers: Some(vec![vec![0x03; 33]]),
+            dual: None,
+        }
+    }
+
+    /// the Debug of a share payload redacts the share material: the
+    /// identifier and the share value print their lengths, never their
+    /// bytes
+    #[test]
+    fn test_share_payload_debug_redacts_the_share_material() {
+        let dbg = format!("{:?}", debug_share_payload());
+        assert!(
+            dbg.contains("[REDACTED"),
+            "the share payload debug prints unredacted share material: {dbg}"
+        );
+        assert!(
+            !dbg.contains("[1, 1"),
+            "the share payload debug prints the identifier bytes: {dbg}"
+        );
+        assert!(
+            !dbg.contains("[2, 2"),
+            "the share payload debug prints the share value bytes: {dbg}"
+        );
+    }
+
+    /// the Debug of a Feldman dual payload redacts the scalar material:
+    /// the identifier and the scalar share print their lengths, never
+    /// their bytes, and the commitments print their count
+    #[test]
+    fn test_dual_payload_debug_redacts_the_scalar_material() {
+        let dual = DualPayload {
+            identifier: vec![0x04; 32],
+            value: Zeroizing::new(vec![0x05; 32]),
+            verifiers: vec![vec![0x06; 33]],
+        };
+        let dbg = format!("{dual:?}");
+        assert!(
+            dbg.contains("[REDACTED"),
+            "the dual payload debug prints unredacted scalar material: {dbg}"
+        );
+        assert!(
+            !dbg.contains("[4, 4"),
+            "the dual payload debug prints the identifier bytes: {dbg}"
+        );
+        assert!(
+            !dbg.contains("[5, 5"),
+            "the dual payload debug prints the scalar share bytes: {dbg}"
+        );
+    }
 }

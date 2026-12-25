@@ -140,4 +140,24 @@ mod tests {
             kd.secret_bytes().unwrap().to_vec()
         );
     }
+
+    // ── MK-16: the kdf builder never prints its salt ─────────────────────
+
+    /// the Debug of a kdf builder redacts the salt and rounds buffers:
+    /// they print their presence and length, never their bytes
+    #[test]
+    fn test_kdf_builder_debug_redacts_the_salt() {
+        let builder = Builder::new(Codec::BcryptPbkdf)
+            .with_salt(&[0x08u8; SALT_LENGTH])
+            .with_rounds(16);
+        let dbg = format!("{builder:?}");
+        assert!(
+            dbg.contains("[REDACTED"),
+            "the kdf builder debug prints unredacted salt bytes: {dbg}"
+        );
+        assert!(
+            !dbg.contains("[8, 8"),
+            "the kdf builder debug prints the salt bytes: {dbg}"
+        );
+    }
 }

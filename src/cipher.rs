@@ -146,4 +146,21 @@ mod tests {
         let kattr = ViewBuilder::new(&mk).kdf_attr().build().unwrap();
         assert_eq!(Codec::BcryptPbkdf, kattr.kdf_codec().unwrap());
     }
+
+    // ── MK-16: the cipher builder never prints its key material ──────────
+
+    /// the Debug of a cipher builder redacts the key length and the nonce
+    /// buffers: they print their presence and length, never their bytes
+    #[test]
+    fn test_cipher_builder_debug_redacts_the_nonce() {
+        let dbg = format!("{:?}", Builder::new(Codec::Chacha20Poly1305).with_nonce(&[0x0au8; 12]));
+        assert!(
+            dbg.contains("[REDACTED"),
+            "the cipher builder debug prints unredacted nonce bytes: {dbg}"
+        );
+        assert!(
+            !dbg.contains("[10, 10"),
+            "the cipher builder debug prints the nonce bytes: {dbg}"
+        );
+    }
 }
