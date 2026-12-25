@@ -593,4 +593,80 @@ mod ecies_tests {
                 .is_err()
         );
     }
+
+    /// MK-17: probe for the runner test below. It signs with a
+    /// secp256k1 key, then verifies the same signature against a
+    /// different message so the ECDSA check fails, and prints the
+    /// structured error text under a marker. The runner executes this
+    /// test binary in a child with --nocapture and requires the console
+    /// to carry only the marker — a library-level println would land in
+    /// the child's stdout next to it.
+    #[test]
+    fn test_verify_failure_print_probe() {
+        let mut rng = rand::rng();
+        let sk = Builder::new_from_random_bytes(Codec::Secp256K1Priv, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let ms = ViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign(b"mk17 true message", true, None)
+            .unwrap();
+        let err = ViewBuilder::new(&sk)
+            .verify()
+            .build()
+            .unwrap()
+            .verify(&ms, Some(b"mk17 other message"))
+            .err()
+            .unwrap();
+        println!("MK17-VERIFY-ERROR:{err}");
+    }
+
+    /// MK-17: a verify failure must surface only through the structured
+    /// result, never the console: the failure shape leaks into operator
+    /// logs where batch probes read the differences. The runner runs
+    /// this test binary in a child with --nocapture (libtest capture
+    /// cannot hide a library println there) and requires every stdout
+    /// line to be a libtest harness frame or the probe's marker line.
+    #[test]
+    fn test_verify_failure_does_not_write_console_output() {
+        let exe = std::env::current_exe().unwrap();
+        let probe = "views::secp256k1::ecies_tests::test_verify_failure_print_probe";
+        let out = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                probe,
+                "--test-threads",
+                "1",
+                "--nocapture",
+                "--quiet",
+            ])
+            .env_remove("RUST_TEST_THREADS")
+            .env_remove("RUST_TEST_NOCAPTURE")
+            .env_remove("RUST_TEST_PANIC_ABORT")
+            .env_remove("RUST_LOG")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "the probe child must pass to completion: {out:?}"
+        );
+        let text = String::from_utf8_lossy(&out.stdout);
+        let noise: Vec<&str> = text
+            .lines()
+            .filter(|l| !l.is_empty())
+            .filter(|l| {
+                !(l.starts_with("MK17-VERIFY-ERROR:")
+                    || l.starts_with("running ")
+                    || l.starts_with("test result:")
+                    || l.starts_with('.'))
+            })
+            .collect();
+        assert!(
+            noise.is_empty(),
+            "MK-17: the library must not print to the console on verify              failure; the probe found these unaccounted stdout lines: {noise:?}              (full stdout: {text:?})"
+        );
+    }
 }
