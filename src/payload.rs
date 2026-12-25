@@ -76,6 +76,7 @@ use multi_util::Varuint;
 
 /// The varuint body of a codec, as the byte value the codec attributes and
 /// the multiformats outer framing carry
+#[cfg(any(feature = "bcrypt", feature = "chacha20", test))]
 pub(crate) fn codec_body(codec: Codec) -> Vec<u8> {
     u64::from(codec).encode_into()
 }

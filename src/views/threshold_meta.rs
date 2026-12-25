@@ -17,11 +17,11 @@
 // historical `multi_key::ThresholdDisclosure` / `multi_key::encrypt_threshold_meta`
 // public API keeps working for downstream callers.
 use multi_codec::Codec;
-pub use multi_sig::{ThresholdDisclosure, ThresholdMetaCipher, ThresholdMetadata};
-#[cfg(feature = "chacha20")]
 pub use multi_sig::{
-    decrypt_threshold_meta, encrypt_threshold_meta, generate_meta_key, threshold_meta_aad,
+    ThresholdDisclosure, ThresholdMetaCipher, ThresholdMetadata, threshold_meta_aad,
 };
+#[cfg(feature = "chacha20")]
+pub use multi_sig::{decrypt_threshold_meta, encrypt_threshold_meta, generate_meta_key};
 
 use crate::{
     AttrId, Error, Multikey,
@@ -61,6 +61,7 @@ fn extract_meta_key(_meta_key: &Multikey) -> Result<Zeroizing<Vec<u8>>, Error> {
 fn encrypt_threshold_meta(
     _meta: &ThresholdMetadata,
     _key: &[u8],
+    _aad: &[u8],
 ) -> Result<(Vec<u8>, ThresholdMetaCipher), Error> {
     Err(meta_encryption_unavailable())
 }
@@ -70,6 +71,7 @@ fn decrypt_threshold_meta(
     _encrypted: &[u8],
     _cipher_info: &ThresholdMetaCipher,
     _key: &[u8],
+    _aad: &[u8],
 ) -> Result<ThresholdMetadata, Error> {
     Err(meta_encryption_unavailable())
 }
@@ -581,6 +583,26 @@ mod tests {
         let mut share = meta_mk.clone();
         share.attributes = attrs;
         assert!(unavailable(&read_threshold_params(&share, Some(&meta_mk))));
+        // a fully confidential share refuses too
+        share.attributes.remove(&AttrId::Limit);
+        share.attributes.insert(
+            AttrId::ThresholdDisclosure,
+            Zeroizing::new(ThresholdDisclosure::FullConfidential.encode_into()),
+        );
+        assert!(unavailable(&read_threshold_params(&share, Some(&meta_mk))));
+    }
+
+    /// without `chacha20` the plaintext disclosure mode keeps working
+    #[cfg(not(feature = "chacha20"))]
+    #[test]
+    fn test_full_disclosure_without_chacha20() {
+        let mut share = Builder::new(Codec::Chacha20Poly1305)
+            .with_key_bytes(&[7u8; 32])
+            .try_build()
+            .unwrap();
+        stamp_disclosure_attrs(&mut share.attributes, ThresholdDisclosure::Full, 2, 3, None)
+            .unwrap();
+        assert_eq!(read_threshold_params(&share, None).unwrap(), (2, 3));
     }
 
     #[cfg(feature = "chacha20")]
