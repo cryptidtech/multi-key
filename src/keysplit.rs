@@ -379,6 +379,12 @@ pub(crate) fn share_payload_from_body(bytes: &[u8]) -> Result<SharePayload, Erro
     if *limit == 0 {
         return Err(err("the share payload limit is zero"));
     }
+    if *threshold > *limit {
+        return Err(err(format!(
+            "the share payload threshold {} exceeds the limit {}",
+            *threshold, *limit
+        )));
+    }
     Ok(SharePayload {
         codec: *codec,
         threshold: *threshold,
@@ -856,13 +862,43 @@ pub fn combine(shares: &[Multikey]) -> Result<Multikey, Error> {
     }
     let payloads: Vec<SharePayload> = shares.iter().map(unwrap_share).collect::<Result<_, _>>()?;
     let first = &payloads[0];
-    if payloads
-        .iter()
-        .any(|p| p.codec != first.codec || p.scheme != first.scheme)
-    {
+
+    // MK-03: one recombination takes one contract. Every share carries the
+    // same key codec, scheme, threshold, limit, and verifier set: shares of
+    // two different splits recombine into no key at all, so the mismatch
+    // rejects before any arithmetic runs.
+    if payloads.iter().any(|p| {
+        p.codec != first.codec
+            || p.scheme != first.scheme
+            || p.threshold != first.threshold
+            || p.limit != first.limit
+            || p.verifiers != first.verifiers
+    }) {
         return Err(err("shares describe different keys"));
     }
     let codec = Codec::try_from(first.codec).map_err(err)?;
+
+    // MK-03: the identifier of a share selects its Lagrange weight, so a
+    // duplicated identifier would weight one share twice.
+    {
+        let mut seen = std::collections::BTreeSet::new();
+        for p in &payloads {
+            if !seen.insert(p.identifier.as_slice()) {
+                return Err(err("duplicate share identifier"));
+            }
+        }
+    }
+
+    // MK-03: the recombination of fewer shares than the threshold of the
+    // contract is not the key of the split: reject instead of recombining
+    // whatever the short set interpolates to.
+    if payloads.len() < usize::from(first.threshold) {
+        return Err(err(format!(
+            "the share count {} is below the threshold {}",
+            payloads.len(),
+            first.threshold
+        )));
+    }
 
     let secret: Zeroizing<Vec<u8>> = match first.scheme {
         Scheme::Feldman => {
@@ -880,6 +916,19 @@ pub fn combine(shares: &[Multikey]) -> Result<Multikey, Error> {
             Zeroizing::new(ecc_combine(codec, &pairs)?)
         }
         Scheme::Gf256 => {
+            // MK-03: the gf256 share of a seed key (Ed25519Priv and
+            // X25519Priv) binds to its Feldman dual. The dual carries the
+            // verifiable scalar share and its commitments, so a stripped
+            // dual leaves the recombination unverifiable; the opaque
+            // post-quantum families stay verifier-free in this release and
+            // re-check in a later one (audit Appendix D).
+            if matches!(codec, Codec::Ed25519Priv | Codec::X25519Priv) {
+                for p in &payloads {
+                    if p.dual.is_none() {
+                        return Err(err("the gf256 share carries no Feldman dual"));
+                    }
+                }
+            }
             for p in &payloads {
                 if let Some(d) = &p.dual {
                     ecc_verify(codec, &d.identifier, &d.value, &d.verifiers)?;
@@ -1204,11 +1253,12 @@ mod tests {
     #[test]
     fn below_threshold_does_not_recover() {
         let mk = gen_key(Codec::P256Priv);
-        let original = secret(&mk);
         let shares = split(&mk, 3, 5, rand::rng()).unwrap();
-        if let Ok(got) = combine(&shares[0..2]) {
-            assert_ne!(secret(&got), original, "under-threshold leaked the secret");
-        }
+        let err = combine(&shares[0..2]).unwrap_err().to_string();
+        assert!(
+            err.contains("below the threshold"),
+            "an under-threshold recombination is not the structured share-count rejection: {err}"
+        );
     }
 
     #[cfg(not(feature = "pqc"))]

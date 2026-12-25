@@ -468,6 +468,11 @@ pub(crate) mod domain_body {
         if limit == 0 {
             return Err(rejection("the share payload limit is zero"));
         }
+        if threshold > limit {
+            return Err(rejection(&format!(
+                "the share payload threshold {threshold} exceeds the limit {limit}"
+            )));
+        }
         Codec::try_from(body.codec)
             .map_err(|e| rejection(&format!("unknown key codec {:#x}: {e}", body.codec)))?;
         Ok(SharePayload {
