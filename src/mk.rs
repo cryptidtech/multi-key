@@ -3697,9 +3697,11 @@ mod tests {
     /// stream decoder keeps handing back the unread tail.
     #[test]
     fn test_try_from_rejects_trailing_bytes() {
-        let mut rng = rand::rng();
-        let mk = Builder::new_from_random_bytes(Codec::Ed25519Priv, &mut rng)
-            .unwrap()
+        // the raw-material builder stays key-codec agnostic: it validates no
+        // length and needs no keygen feature, so the whole-value decode
+        // contract is testable in every feature set
+        let mk = Builder::new(Codec::Ed25519Priv)
+            .with_key_bytes(&[7u8; 32])
             .try_build()
             .unwrap();
         let wire = Vec::<u8>::from(&mk);

@@ -366,6 +366,9 @@ mod tests {
     /// its codec defines must surface a structured conversion error at
     /// every fixed-width attribute read — never a slice panic (DoS) and
     /// never a silent truncation.
+    // the short-key subjects are classical-codec keys, so the pqc profile
+    // refuses their view dispatch before any conversion can run
+    #[cfg(not(feature = "pqc"))]
     #[test]
     fn test_short_key_data_is_a_structured_error() {
         // Ed25519Priv with a 16-byte KeyData: the conversion and sign
