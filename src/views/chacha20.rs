@@ -411,4 +411,34 @@ mod tests {
             "an 8-byte cipher nonce must be a structured error on decrypt, got: {err:?}"
         );
     }
+
+    /// MK-12: the stored ciphertext is `plaintext || 16-byte Poly1305
+    /// tag`, so ciphertext the tag never covered must refuse even when
+    /// the `legacy_chacha20_fallback` feature is enabled: the fallback
+    /// decrypted bare ChaCha20 without authentication and handed the
+    /// caller key bytes the tag never covered.
+    #[test]
+    fn test_decrypt_rejects_unauthenticated_ciphertext_despite_legacy_fallback() {
+        let mut attributes = Attributes::new();
+        // a blob the AEAD tag check rejects (no valid trailing tag)
+        attributes.insert(AttrId::KeyData, Zeroizing::new(vec![0xAAu8; 32]));
+        attributes.insert(AttrId::KeyIsEncrypted, Zeroizing::new(vec![1u8]));
+        let enc = Multikey {
+            codec: Codec::Chacha20Poly1305,
+            comment: String::new(),
+            attributes,
+        };
+        let res = ViewBuilder::new(&enc)
+            .cipher(&cipher_multikey(12))
+            .build()
+            .unwrap()
+            .decrypt();
+        assert!(
+            matches!(
+                res,
+                Err(Error::Cipher(CipherError::DecryptionFailed))
+            ),
+            "ciphertext the AEAD tag never covered must refuse to decrypt              even with legacy_chacha20_fallback enabled, got: {res:?}"
+        );
+    }
 }
