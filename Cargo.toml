@@ -219,12 +219,12 @@ k256 = { version = "0.14", features = ["ecdh"], optional = true }
 lamport_signature_plus = { version = "0.5.0", optional = true }
 ml-dsa = { version = "0.1.1", optional = true }
 ml-kem = { version = "0.3", optional = true }
-multi-base = { version = "1.1", default-features = false }
-multi-codec = { version = "4.2", default-features = false }
-multi-hash = { version = "5.1", default-features = false }
-multi-sig = { version = "4.1", default-features = false }
-multi-trait = { version = "1.1", default-features = false }
-multi-util = { version = "3", default-features = false }
+multi-base = { version = "2.0", default-features = false }
+multi-codec = { version = "5", default-features = false }
+multi-hash = { version = "6", default-features = false }
+multi-sig = { version = "5", default-features = false }
+multi-trait = { version = "2.0", default-features = false }
+multi-util = { version = "4", default-features = false }
 p256 = { version = "0.14", features = ["ecdsa", "ecdh"], optional = true }
 p384 = { version = "0.14", features = ["ecdsa", "ecdh"], optional = true }
 p521 = { version = "0.14", features = ["ecdsa", "ecdh"], optional = true }
@@ -276,7 +276,7 @@ vbare-compiler = { version = "0.2", optional = true }
 ciborium = "0.2"
 criterion = { version = "0.8", features = ["html_reports"] }
 # the hash families the tests fingerprint keys with
-multi-hash = { version = "5.1", default-features = false, features = ["blake2", "sha3"] }
+multi-hash = { version = "6", default-features = false, features = ["blake2", "sha3"] }
 postcard = { version = "1", features = ["use-std"] }
 proptest = "1.11"
 serde_json = "1.0"

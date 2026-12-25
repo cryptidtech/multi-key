@@ -2540,11 +2540,14 @@ impl Builder {
 
     /// build a base encoded multikey
     pub fn try_build_encoded(self) -> Result<EncodedMultikey, Error> {
-        Ok(BaseEncoded::new(
+        let encoded = BaseEncoded::new(
             self.base_encoding
                 .unwrap_or_else(Multikey::preferred_encoding),
             self.try_build()?,
-        ))
+        )
+        .map_err(multi_util::Error::from)
+        .map_err(Error::from)?;
+        Ok(encoded)
     }
 
     /// build a key using key bytes
@@ -2676,14 +2679,16 @@ mod tests {
             assert!(kd.key_bytes().is_ok());
             assert!(kd.secret_bytes().is_ok());
             let conv = ViewBuilder::new(&mk).conv().build().unwrap();
-            let pk = EncodedMultikey::new(Base::Base16Lower, conv.to_public_key().unwrap());
+            let pk = EncodedMultikey::new(Base::Base16Lower, conv.to_public_key().unwrap())
+                .expect("Base16Lower is representable");
             println!("{} pubkey: {}", codec, pk);
 
             let msg = b"for great justice, move every zig!";
 
             let signmk = ViewBuilder::new(&mk).sign().build().unwrap();
             let signature = signmk.sign(msg, false, None).unwrap();
-            let sig = EncodedMultisig::new(Base::Base16Lower, signature.clone());
+            let sig = EncodedMultisig::new(Base::Base16Lower, signature.clone())
+                .expect("Base16Lower is representable");
             println!("signature: {}", sig);
 
             let verifymk = ViewBuilder::new(&mk).verify().build().unwrap();
@@ -2792,14 +2797,16 @@ mod tests {
                     assert!(kd.key_bytes().is_ok());
                     assert!(kd.secret_bytes().is_ok());
                     let conv = ViewBuilder::new(&mk).conv().build().unwrap();
-                    let pk = EncodedMultikey::new(Base::Base16Lower, conv.to_public_key().unwrap());
+                    let pk = EncodedMultikey::new(Base::Base16Lower, conv.to_public_key().unwrap())
+                        .expect("Base16Lower is representable");
                     println!("{} pubkey: {}", codec, pk);
 
                     let msg = b"for great justice, move every zig!";
 
                     let signmk = ViewBuilder::new(&mk).sign().build().unwrap();
                     let signature = signmk.sign(msg, false, None).unwrap();
-                    let sig = EncodedMultisig::new(Base::Base16Lower, signature.clone());
+                    let sig = EncodedMultisig::new(Base::Base16Lower, signature.clone())
+                        .expect("Base16Lower is representable");
                     println!("signature: {}", sig);
 
                     let verifymk = ViewBuilder::new(&mk).verify().build().unwrap();
@@ -2922,14 +2929,16 @@ mod tests {
                     assert!(kd.key_bytes().is_ok());
                     assert!(kd.secret_bytes().is_ok());
                     let conv = ViewBuilder::new(&mk).conv().build().unwrap();
-                    let pk = EncodedMultikey::new(Base::Base16Lower, conv.to_public_key().unwrap());
+                    let pk = EncodedMultikey::new(Base::Base16Lower, conv.to_public_key().unwrap())
+                        .expect("Base16Lower is representable");
                     println!("{} pubkey: {}", codec, pk);
 
                     let msg = b"for great justice, move every zig!";
 
                     let signmk = ViewBuilder::new(&mk).sign().build().unwrap();
                     let signature = signmk.sign(msg, false, None).unwrap();
-                    let sig = EncodedMultisig::new(Base::Base16Lower, signature.clone());
+                    let sig = EncodedMultisig::new(Base::Base16Lower, signature.clone())
+                        .expect("Base16Lower is representable");
                     println!("signature: {}", sig);
 
                     let verifymk = ViewBuilder::new(&mk).verify().build().unwrap();
@@ -3009,7 +3018,8 @@ mod tests {
 
         let signmk = ViewBuilder::new(&shares[0]).sign().build().unwrap();
         let signature = signmk.sign(&msg, false, Some(2_u8)).unwrap();
-        let ms: EncodedMultisig = BaseEncoded::new(Base::Base32Z, signature);
+        let ms: EncodedMultisig =
+            BaseEncoded::new(Base::Base32Z, signature).expect("Base32Z is representable");
         let s = ms.to_string();
         println!("Bls Sig Share: {}", s);
 
@@ -3477,7 +3487,8 @@ mod tests {
                 assert!(kd.key_bytes().is_ok());
                 assert!(kd.secret_bytes().is_ok());
                 let conv = ViewBuilder::new(&mk).conv().build().unwrap();
-                let pk = EncodedMultikey::new(Base::Base16Lower, conv.to_public_key().unwrap());
+                let pk = EncodedMultikey::new(Base::Base16Lower, conv.to_public_key().unwrap())
+                    .expect("Base16Lower is representable");
                 println!("{} pubkey: {}", codec, pk);
 
                 let msg = b"for great justice, move every zig!";
@@ -3489,7 +3500,8 @@ mod tests {
                 } else {
                     signmk.sign(msg, false, None).unwrap()
                 };
-                let sig = EncodedMultisig::new(Base::Base16Lower, signature.clone());
+                let sig = EncodedMultisig::new(Base::Base16Lower, signature.clone())
+                    .expect("Base16Lower is representable");
                 println!("signature: {}", sig);
 
                 let verifymk = ViewBuilder::new(&mk).verify().build().unwrap();

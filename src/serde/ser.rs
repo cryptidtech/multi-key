@@ -21,7 +21,8 @@ impl ser::Serialize for Nonce {
             let mut ss = serializer.serialize_struct(nonce::SIGIL.as_str(), 1)?;
             ss.serialize_field(
                 "nonce",
-                &Varbytes::encoded_new(self.encoding(), self.nonce.clone()),
+                &Varbytes::encoded_new(self.encoding(), self.nonce.clone())
+                    .expect("nonce is within the default cap"),
             )?;
             ss.end()
         } else {
@@ -57,7 +58,8 @@ impl ser::Serialize for Multikey {
                 .map(|(id, attr)| {
                     (
                         id.to_string(),
-                        Varbytes::encoded_new(self.encoding(), attr.to_vec()),
+                        Varbytes::encoded_new(self.encoding(), attr.to_vec())
+                            .expect("attribute is within the default cap"),
                     )
                 })
                 .collect();

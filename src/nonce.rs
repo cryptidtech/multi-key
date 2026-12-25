@@ -159,10 +159,13 @@ impl Builder {
 
     /// build a base encoded vlad
     pub fn try_build_encoded(&self) -> Result<EncodedNonce, Error> {
-        Ok(EncodedNonce::new(
+        let encoded = EncodedNonce::new(
             self.base_encoding.unwrap_or_else(Nonce::preferred_encoding),
             self.try_build()?,
-        ))
+        )
+        .map_err(multi_util::Error::from)
+        .map_err(Error::from)?;
+        Ok(encoded)
     }
 
     /// build the vlad
