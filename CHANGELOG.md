@@ -5,6 +5,35 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+The next release is the 6.0.1 patch.
+
+### Fixed
+
+- The crate compiles without its `chacha20` feature again (for example
+  `default-features = false` with `std` and `multiformats`). The threshold
+  disclosure view called `threshold_meta_aad`, which was re-exported only
+  under `chacha20`, and passed the multi-sig 5.0 AAD argument to the
+  no-`chacha20` stand-ins of `encrypt_threshold_meta` and
+  `decrypt_threshold_meta`, which still took the old argument lists.
+  `threshold_meta_aad` (unconditional in `multi-sig`) is now re-exported in
+  every build, and the stand-ins take the AAD argument. The security
+  semantics do not change: without `chacha20` the `Partial` and
+  `FullConfidential` disclosure modes refuse on stamp and on read with
+  `ThresholdError::MetaEncryption` before any attribute is written, so the
+  threshold is never stored in plaintext and the AAD binding is never
+  dropped. The `Full` mode keeps working.
+- `payload::codec_body` compiles only in the builds that call it (`bcrypt`,
+  `chacha20`, or tests), so the no-`chacha20` build passes clippy
+  `-D warnings`.
+
+### Tests
+
+- The no-`chacha20` refusal test also covers reading a `FullConfidential`
+  share, and a new test pins the `Full` mode stamp and read round trip
+  without `chacha20`.
+
 ## [6.0.0] - 2026-12-25
 
 ### Security
