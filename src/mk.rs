@@ -763,8 +763,15 @@ pub fn signature_codec(mk: &Multikey) -> Result<Codec, Error> {
 impl<'a> TryFrom<&'a [u8]> for Multikey {
     type Error = Error;
 
+    /// Decode exactly one whole Multikey from `s`: trailing bytes after
+    /// the wire body reject with [`Error::TrailingBytes`] instead of
+    /// staying unread. The stream form [`Multikey::try_decode_from`]
+    /// keeps its tail handback for framed multi-value reads.
     fn try_from(s: &'a [u8]) -> Result<Self, Self::Error> {
-        let (mk, _) = Self::try_decode_from(s)?;
+        let (mk, rest) = Self::try_decode_from(s)?;
+        if !rest.is_empty() {
+            return Err(Error::TrailingBytes(rest.len()));
+        }
         Ok(mk)
     }
 }
@@ -3712,7 +3719,12 @@ mod tests {
         // the stream decoder keeps its tail handback contract
         let (_, rest) = Multikey::try_decode_from(tampered.as_slice()).unwrap();
         assert_eq!(rest, [0xabu8].as_slice());
-        assert!(Multikey::try_decode_from(wire.as_slice()).unwrap().1.is_empty());
+        assert!(
+            Multikey::try_decode_from(wire.as_slice())
+                .unwrap()
+                .1
+                .is_empty()
+        );
     }
 
     /// the multikey wire bytes of a plain fixture key: the canonical encoding
