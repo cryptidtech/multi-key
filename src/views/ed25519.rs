@@ -502,7 +502,14 @@ mod tests {
     /// key's scheme. A valid signature relabeled with another scheme's
     /// multisig codec rejects instead of accepting on byte shape alone;
     /// the canonically coded signature still verifies.
-    #[cfg(all(feature = "secp256k1", feature = "xmss", feature = "ml-dsa"))]
+    // the Ed25519 and secp256k1 legs drive view dispatch on classical-codec
+    // keys, so the pqc profile refuses them before the codec pair binds
+    #[cfg(all(
+        not(feature = "pqc"),
+        feature = "secp256k1",
+        feature = "xmss",
+        feature = "ml-dsa"
+    ))]
     #[test]
     fn test_verify_rejects_a_relabeled_signature() {
         let mut rng = rand::rng();
