@@ -17,6 +17,7 @@ use ml_dsa::{
 use multi_codec::Codec;
 use multi_hash::{Multihash, mh};
 use multi_sig::{ViewBuilder, ms};
+use multi_util::CodecInfo;
 use ssh_encoding::{Decode, Decoder, Encode};
 use zeroize::Zeroizing;
 
@@ -306,6 +307,23 @@ impl<'a> SignView for View<'a> {
 
 impl<'a> VerifyView for View<'a> {
     fn verify(&self, sig: &multi_sig::Multisig, msg: Option<&[u8]>) -> Result<(), Error> {
+        // MK-09: bind the codec pair. The declared multisig codec must be
+        // the ML-DSA signature codec of the verified key's parameter set.
+        let expected = match self.mk.codec {
+            Codec::MlDsa65Pub | Codec::MlDsa65Priv => Codec::MlDsa65Msig,
+            Codec::MlDsa87Pub | Codec::MlDsa87Priv => Codec::MlDsa87Msig,
+            _ => {
+                return Err(VerifyError::BadSignature("not an ML-DSA key".into()).into());
+            }
+        };
+        if sig.codec() != expected {
+            return Err(VerifyError::MismatchedSignatureCodec {
+                signature: sig.codec(),
+                key: self.mk.codec,
+            }
+            .into());
+        }
+
         let msg_bytes = if let Some(m) = msg {
             m
         } else if !sig.message.is_empty() {

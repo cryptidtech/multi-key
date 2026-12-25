@@ -14,6 +14,7 @@ use multi_codec::Codec;
 use multi_hash::{Multihash, mh};
 use multi_sig::{Multisig, ViewBuilder, ms};
 use multi_trait::TryDecodeFrom;
+use multi_util::CodecInfo;
 use multi_util::Varuint;
 use zeroize::Zeroizing;
 
@@ -297,6 +298,16 @@ impl<'a> SignView for View<'a> {
 impl<'a> VerifyView for View<'a> {
     /// try to verify a Multisig using the Multikey
     fn verify(&self, multisig: &Multisig, msg: Option<&[u8]>) -> Result<(), Error> {
+        // MK-09: bind the codec pair. A signature under another scheme's
+        // codec rejects even when the byte shapes agree.
+        if multisig.codec() != Codec::EddsaMsig {
+            return Err(VerifyError::MismatchedSignatureCodec {
+                signature: multisig.codec(),
+                key: self.mk.codec,
+            }
+            .into());
+        }
+
         let pubmk = public_form(self.mk)?;
 
         // get the secret key bytes
@@ -558,7 +569,8 @@ mod tests {
         );
 
         // XMSS: the same chain signature relabeled with the taller tree's
-        // codec must refuse; the canonical codec still verifies
+        // codec must refuse; the canonical codec still verifies. XMSS is
+        // stateful, so the signature must come off the sign_advance path.
         let sk = Builder::new_from_random_bytes(Codec::XmssSha210256Priv, &mut rng)
             .unwrap()
             .try_build()
@@ -570,11 +582,11 @@ mod tests {
             .to_public_key()
             .unwrap();
         let vc = MkViewBuilder::new(&pk).verify().build().unwrap();
-        let ms = MkViewBuilder::new(&sk)
+        let (ms, _advanced) = MkViewBuilder::new(&sk)
             .sign()
             .build()
             .unwrap()
-            .sign(b"m", false, None)
+            .sign_advance(b"m", false, None)
             .unwrap();
         vc.verify(&ms, Some(b"m")).unwrap();
         let res = vc.verify(&relabel(&ms, Codec::XmssSha216256Msig), Some(b"m"));

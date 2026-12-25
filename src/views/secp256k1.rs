@@ -21,6 +21,7 @@ use multi_codec::Codec;
 use multi_hash::{Multihash, mh};
 use multi_sig::{Multisig, ViewBuilder, ms};
 use multi_trait::TryDecodeFrom;
+use multi_util::CodecInfo;
 use multi_util::{Varbytes, Varuint};
 use ssh_encoding::{Decode, Decoder, Encode};
 use zeroize::Zeroizing;
@@ -341,6 +342,16 @@ impl<'a> SignView for View<'a> {
 impl<'a> VerifyView for View<'a> {
     /// try to verify a Multisig using the Multikey
     fn verify(&self, multisig: &Multisig, msg: Option<&[u8]>) -> Result<(), Error> {
+        // MK-09: bind the codec pair. A signature under another scheme's
+        // codec rejects even when the byte shapes agree.
+        if multisig.codec() != Codec::Es256KMsig {
+            return Err(VerifyError::MismatchedSignatureCodec {
+                signature: multisig.codec(),
+                key: self.mk.codec,
+            }
+            .into());
+        }
+
         let pubmk = public_form(self.mk)?;
 
         // get the secret key bytes

@@ -431,6 +431,14 @@ pub enum VerifyError {
     /// Bad signature
     #[error("Bad signature: {0}")]
     BadSignature(String),
+    /// Signature codec does not match the verified key
+    #[error("signature codec {signature} does not match the verified key codec {key}")]
+    MismatchedSignatureCodec {
+        /// The declared signature codec
+        signature: multi_codec::Codec,
+        /// The key codec the signature is verified against
+        key: multi_codec::Codec,
+    },
 }
 
 impl Error {

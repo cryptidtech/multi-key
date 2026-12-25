@@ -26,6 +26,7 @@ use crate::{
 use multi_codec::Codec;
 use multi_hash::{Multihash, mh};
 use multi_sig::{ViewBuilder, ms};
+use multi_util::CodecInfo;
 use zeroize::Zeroizing;
 
 // ---- Inlined bs-xmss wrapper logic ----
@@ -374,6 +375,24 @@ impl<'a> SignView for View<'a> {
 
 impl<'a> VerifyView for View<'a> {
     fn verify(&self, sig: &multi_sig::Multisig, msg: Option<&[u8]>) -> Result<(), Error> {
+        // MK-09: bind the codec pair. The declared multisig codec must be
+        // the XMSS signature codec of the verified key's tree height.
+        let expected = match self.mk.codec {
+            Codec::XmssSha210256Pub | Codec::XmssSha210256Priv => Codec::XmssSha210256Msig,
+            Codec::XmssSha216256Pub | Codec::XmssSha216256Priv => Codec::XmssSha216256Msig,
+            Codec::XmssSha220256Pub | Codec::XmssSha220256Priv => Codec::XmssSha220256Msig,
+            _ => {
+                return Err(VerifyError::BadSignature("not an XMSS key".into()).into());
+            }
+        };
+        if sig.codec() != expected {
+            return Err(VerifyError::MismatchedSignatureCodec {
+                signature: sig.codec(),
+                key: self.mk.codec,
+            }
+            .into());
+        }
+
         let msg_bytes = if let Some(m) = msg {
             m
         } else if !sig.message.is_empty() {
