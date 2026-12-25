@@ -401,7 +401,165 @@ mod tests {
             .decrypt();
         assert!(
             matches!(res, Err(Error::Cipher(CipherError::DecryptionFailed))),
-            "ciphertext the AEAD tag never covered must refuse to decrypt              even with legacy_chacha20_fallback enabled, got: {res:?}"
+            "ciphertext the AEAD tag never covered must refuse to decrypt even with legacy_chacha20_fallback enabled, got: {res:?}"
+        );
+    }
+
+    // ── MK-04 + MK-10: one encryption carries one nonce and one bound set ──
+
+    /// a plain secret-key Multikey the tests encrypt: one Chacha20Poly1305
+    /// key whose KeyData carries 32 secret bytes and no KeyIsEncrypted
+    fn plain_key_mk() -> Multikey {
+        let mut attributes = Attributes::new();
+        attributes.insert(AttrId::KeyData, Zeroizing::new(vec![0x33u8; KEY_SIZE]));
+        Multikey {
+            codec: Codec::Chacha20Poly1305,
+            comment: String::new(),
+            attributes,
+        }
+    }
+
+    /// the cipher Multikey of the MK-04 tests: one Chacha20Poly1305 key
+    /// carrying the wrap key, a fixed CipherNonce, and the KDF attributes
+    /// the encrypt stamps into the encrypted key
+    fn cipher_kdf_mk() -> Multikey {
+        let mut attributes = Attributes::new();
+        attributes.insert(AttrId::KeyData, Zeroizing::new(vec![7u8; KEY_SIZE]));
+        attributes.insert(
+            AttrId::CipherNonce,
+            Zeroizing::new(vec![9u8; NONCE_LENGTH]),
+        );
+        let kdf_codec: Vec<u8> = crate::payload::codec_body(Codec::BcryptPbkdf);
+        attributes.insert(AttrId::KdfCodec, Zeroizing::new(kdf_codec));
+        attributes.insert(AttrId::KdfSalt, Zeroizing::new(vec![3u8; SALT_LENGTH]));
+        attributes.insert(AttrId::KdfRounds, Zeroizing::new(Varuint::<usize>(16).into()));
+        Multikey {
+            codec: Codec::Chacha20Poly1305,
+            comment: String::new(),
+            attributes,
+        }
+    }
+
+    fn encrypt_with(mk: &Multikey, cipher: &Multikey) -> Multikey {
+        ViewBuilder::new(mk).cipher(cipher).build().unwrap().encrypt().unwrap()
+    }
+
+    fn decrypt_with(mk: &Multikey, cipher: &Multikey) -> Result<Multikey, Error> {
+        ViewBuilder::new(mk).cipher(cipher).build().unwrap().decrypt()
+    }
+
+    /// MK-04: encrypt draws its nonce per call. Two encryptions of one
+    /// plaintext under one cipher multikey never share the keystream
+    /// position: the outputs carry different nonce bytes and different
+    /// ciphertexts, whatever the cipher multikey's fixed nonce says.
+    #[test]
+    fn test_encrypt_draws_a_fresh_nonce_per_call() {
+        let plain = plain_key_mk();
+        let cipher = cipher_kdf_mk();
+        let first = encrypt_with(&plain, &cipher);
+        let second = encrypt_with(&plain, &cipher);
+        let nonce1 = first.attributes.get(&AttrId::CipherNonce).unwrap();
+        let nonce2 = second.attributes.get(&AttrId::CipherNonce).unwrap();
+        assert!(
+            nonce1 != nonce2,
+            "two encryptions under one cipher multikey reuse the nonce {nonce1:?}"
+        );
+        let ct1 = first.attributes.get(&AttrId::KeyData).unwrap();
+        let ct2 = second.attributes.get(&AttrId::KeyData).unwrap();
+        assert!(
+            ct1 != ct2,
+            "two encryptions of one plaintext under one cipher multikey produce one ciphertext"
+        );
+    }
+
+    /// MK-04: decrypt binds the nonce to the encrypted key. The encrypted
+    /// key decrypts by the nonce bytes it carries, not by the nonce of the
+    /// passed-in cipher multikey, so corrupting the stored nonce cannot be
+    /// papered over by a cipher whose nonce still matches the ciphertext.
+    #[test]
+    fn test_decrypt_binds_the_nonce_to_the_encrypted_key() {
+        let plain = plain_key_mk();
+        let cipher = cipher_kdf_mk();
+        let mut enc = encrypt_with(&plain, &cipher);
+        let stored = enc.attributes.get(&AttrId::CipherNonce).unwrap().to_vec();
+        let mut mutated = stored;
+        mutated[0] ^= 0x80;
+        enc.attributes
+            .insert(AttrId::CipherNonce, Zeroizing::new(mutated));
+        let res = decrypt_with(&enc, &cipher);
+        assert!(
+            matches!(res, Err(Error::Cipher(CipherError::DecryptionFailed))),
+            "the encrypted key decrypts through a nonce it does not carry: {res:?}"
+        );
+    }
+
+    /// MK-10: the ciphertext binds to the key codec and the cipher and KDF
+    /// attributes of the encrypted key. The old wire contract — the
+    /// ciphertext sealed over no attribute data under the cipher multikey's
+    /// fixed nonce — authenticates under the new decrypt leg no more.
+    #[test]
+    fn test_decrypt_rejects_ciphertext_without_the_bound_attributes() {
+        use chacha20poly1305::aead::{Aead, KeyInit};
+        use chacha20poly1305::{ChaCha20Poly1305, Nonce as AeadNonce};
+
+        let plain = plain_key_mk();
+        let cipher = cipher_kdf_mk();
+
+        // the old encryption: the cipher multikey's fixed nonce, the wrap
+        // key, and no attribute data in the AEAD
+        let key = cipher.attributes.get(&AttrId::KeyData).unwrap().to_vec();
+        let nonce = cipher.attributes.get(&AttrId::CipherNonce).unwrap().to_vec();
+        let old_ct = ChaCha20Poly1305::new_from_slice(&key)
+            .unwrap()
+            .encrypt(
+                AeadNonce::from_slice(&nonce),
+                plain.attributes.get(&AttrId::KeyData).unwrap().as_slice(),
+            )
+            .unwrap();
+        assert!(old_ct.len() == KEY_SIZE + 16, "the tag rides the ct");
+
+        // the encrypted Multikey in the shape the old encrypt wrote: the
+        // ciphertext under KeyData, the cipher and KDF attributes around it
+        let mut enc = plain.clone();
+        let is_encrypted: Vec<u8> = Varuint(true).into();
+        enc.attributes.insert(AttrId::KeyIsEncrypted, Zeroizing::new(is_encrypted));
+        enc.attributes.insert(AttrId::KeyData, Zeroizing::new(old_ct));
+        let cipher_codec: Vec<u8> = crate::payload::codec_body(Codec::Chacha20Poly1305);
+        enc.attributes.insert(AttrId::CipherCodec, Zeroizing::new(cipher_codec));
+        let key_length: Vec<u8> = Varuint(KEY_SIZE).into();
+        enc.attributes.insert(AttrId::CipherKeyLen, Zeroizing::new(key_length));
+        let nonce = cipher.attributes.get(&AttrId::CipherNonce).unwrap();
+        enc.attributes.insert(AttrId::CipherNonce, nonce.clone());
+        let kdf_codec = cipher.attributes.get(&AttrId::KdfCodec).unwrap();
+        enc.attributes.insert(AttrId::KdfCodec, kdf_codec.clone());
+        let kdf_salt = cipher.attributes.get(&AttrId::KdfSalt).unwrap();
+        enc.attributes.insert(AttrId::KdfSalt, kdf_salt.clone());
+        let kdf_rounds = cipher.attributes.get(&AttrId::KdfRounds).unwrap();
+        enc.attributes.insert(AttrId::KdfRounds, kdf_rounds.clone());
+
+        let res = decrypt_with(&enc, &cipher);
+        assert!(
+            matches!(res, Err(Error::Cipher(CipherError::DecryptionFailed))),
+            "the legacy unbound ciphertext authenticates under its own attributes: {res:?}"
+        );
+    }
+
+    /// MK-10: the ciphertext binds to the KDF attributes it was sealed
+    /// against. A ciphertext whose KeyData rode one attribute set does not
+    /// authenticate under a set whose salt, rounds, or cipher length moved,
+    /// so a key encrypted under one profile can never be presented under
+    /// another.
+    #[test]
+    fn test_decrypt_binds_the_cipher_and_kdf_attributes() {
+        let plain = plain_key_mk();
+        let cipher = cipher_kdf_mk();
+        let mut enc = encrypt_with(&plain, &cipher);
+        enc.attributes
+            .insert(AttrId::KdfRounds, Zeroizing::new(Varuint::<usize>(31).into()));
+        let res = decrypt_with(&enc, &cipher);
+        assert!(
+            matches!(res, Err(Error::Cipher(CipherError::DecryptionFailed))),
+            "the ciphertext authenticates under attributes it was not sealed against: {res:?}"
         );
     }
 }
