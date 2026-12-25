@@ -25,6 +25,8 @@ use serde_test::{Configure, Token, assert_tokens};
 ))]
 use multi_key::Builder;
 use multi_key::{EncodedMultikey, Multikey, nonce};
+use zeroize::Zeroizing;
+
 #[cfg(all(
     not(feature = "pqc"),
     any(feature = "curve25519", all(feature = "bls12-381", feature = "bcrypt"))
@@ -541,4 +543,22 @@ fn test_readable_refuses_a_secret_key() {
     ciborium::into_writer(&sk, &mut buf).unwrap();
     let back: Multikey = ciborium::from_reader(buf.as_slice()).unwrap();
     assert_eq!(back, sk, "the binary form of the secret key round-trips");
+}
+
+/// An attribute over the 16 MiB varbytes cap rejects the readable
+/// serialization with an error instead of a panic (the multi-sig 5.0.0
+/// d43a204 pattern for the same defect class).
+#[test]
+fn test_readable_serialize_oversized_attribute_returns_an_error() {
+    let mut mk = Multikey::null();
+    mk.attributes.insert(
+        multi_key::AttrId::CipherNonce,
+        Zeroizing::new(vec![0x61u8; 16 * 1024 * 1024 + 1]),
+    );
+    let err = serde_json::to_string(&mk).unwrap_err();
+    let text = err.to_string();
+    assert!(
+        text.contains("16777217") && text.contains("16777216"),
+        "the cap error names the claimed size and the maximum: {text}"
+    );
 }
