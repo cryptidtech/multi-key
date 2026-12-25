@@ -168,7 +168,10 @@ mod tests {
     /// buffers: they print their presence and length, never their bytes
     #[test]
     fn test_cipher_builder_debug_redacts_the_nonce() {
-        let dbg = format!("{:?}", Builder::new(Codec::Chacha20Poly1305).with_nonce(&[0x0au8; 12]));
+        let dbg = format!(
+            "{:?}",
+            Builder::new(Codec::Chacha20Poly1305).with_nonce(&[0x0au8; 12])
+        );
         assert!(
             dbg.contains("[REDACTED"),
             "the cipher builder debug prints unredacted nonce bytes: {dbg}"

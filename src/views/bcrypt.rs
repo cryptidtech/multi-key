@@ -150,7 +150,8 @@ mod tests {
         let kdf = ViewBuilder::new(&ciphermk).kdf(&kdfmk).build().unwrap();
         let got = kdf.derive_key(b"for great justice, move every zig!");
         assert!(
-            got.as_ref().is_err_and(|e| e.to_string() == "KDF rounds 10 are below the floor of 16"),
+            got.as_ref()
+                .is_err_and(|e| e.to_string() == "KDF rounds 10 are below the floor of 16"),
             "a 10-round bcrypt derive succeeds at the derive: {got:?}"
         );
     }
@@ -162,14 +163,10 @@ mod tests {
     fn test_derive_rejects_rounds_above_the_u32_bound() {
         let ciphermk = cipher_mk();
         let kdfmk = kdf_mk(4_294_967_297usize);
-        let kdf = ViewBuilder::new(&ciphermk)
-            .kdf(&kdfmk)
-            .build()
-            .unwrap();
+        let kdf = ViewBuilder::new(&ciphermk).kdf(&kdfmk).build().unwrap();
         let got = kdf.derive_key(b"for great justice, move every zig!");
         assert!(
-            got
-                .as_ref()
+            got.as_ref()
                 .is_err_and(|e| e.to_string() == "KDF rounds 4294967297 exceed the u32 bound"),
             "a rounds value above the u32 bound derives through its truncate cast: {got:?}"
         );

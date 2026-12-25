@@ -428,7 +428,7 @@ mod tests {
             .unwrap()
             .encrypt();
         assert!(
-            matches!(enc, Ok(_)),
+            enc.is_ok(),
             "the malformed cipher nonce reaches the seal: {enc:?}"
         );
     }
@@ -513,14 +513,14 @@ mod tests {
     fn cipher_kdf_mk() -> Multikey {
         let mut attributes = Attributes::new();
         attributes.insert(AttrId::KeyData, Zeroizing::new(vec![7u8; KEY_SIZE]));
-        attributes.insert(
-            AttrId::CipherNonce,
-            Zeroizing::new(vec![9u8; NONCE_LENGTH]),
-        );
+        attributes.insert(AttrId::CipherNonce, Zeroizing::new(vec![9u8; NONCE_LENGTH]));
         let kdf_codec: Vec<u8> = crate::payload::codec_body(Codec::BcryptPbkdf);
         attributes.insert(AttrId::KdfCodec, Zeroizing::new(kdf_codec));
         attributes.insert(AttrId::KdfSalt, Zeroizing::new(vec![3u8; SALT_LENGTH]));
-        attributes.insert(AttrId::KdfRounds, Zeroizing::new(Varuint::<usize>(16).into()));
+        attributes.insert(
+            AttrId::KdfRounds,
+            Zeroizing::new(Varuint::<usize>(16).into()),
+        );
         Multikey {
             codec: Codec::Chacha20Poly1305,
             comment: String::new(),
@@ -530,11 +530,20 @@ mod tests {
 
     #[cfg(feature = "bcrypt")]
     fn encrypt_with(mk: &Multikey, cipher: &Multikey) -> Multikey {
-        ViewBuilder::new(mk).cipher(cipher).build().unwrap().encrypt().unwrap()
+        ViewBuilder::new(mk)
+            .cipher(cipher)
+            .build()
+            .unwrap()
+            .encrypt()
+            .unwrap()
     }
 
     fn decrypt_with(mk: &Multikey, cipher: &Multikey) -> Result<Multikey, Error> {
-        ViewBuilder::new(mk).cipher(cipher).build().unwrap().decrypt()
+        ViewBuilder::new(mk)
+            .cipher(cipher)
+            .build()
+            .unwrap()
+            .decrypt()
     }
 
     /// MK-04: encrypt draws its nonce per call. Two encryptions of one
@@ -600,7 +609,11 @@ mod tests {
         // the old encryption: the cipher multikey's fixed nonce, the wrap
         // key, and no attribute data in the AEAD
         let key = cipher.attributes.get(&AttrId::KeyData).unwrap().to_vec();
-        let nonce = cipher.attributes.get(&AttrId::CipherNonce).unwrap().to_vec();
+        let nonce = cipher
+            .attributes
+            .get(&AttrId::CipherNonce)
+            .unwrap()
+            .to_vec();
         let old_ct = ChaCha20Poly1305::new_from_slice(&key)
             .unwrap()
             .encrypt(
@@ -612,14 +625,18 @@ mod tests {
 
         // the encrypted Multikey in the shape the old encrypt wrote: the
         // ciphertext under KeyData, the cipher and KDF attributes around it
-        let mut enc = plain.clone();
+        let mut enc = plain;
         let is_encrypted: Vec<u8> = Varuint(true).into();
-        enc.attributes.insert(AttrId::KeyIsEncrypted, Zeroizing::new(is_encrypted));
-        enc.attributes.insert(AttrId::KeyData, Zeroizing::new(old_ct));
+        enc.attributes
+            .insert(AttrId::KeyIsEncrypted, Zeroizing::new(is_encrypted));
+        enc.attributes
+            .insert(AttrId::KeyData, Zeroizing::new(old_ct));
         let cipher_codec: Vec<u8> = crate::payload::codec_body(Codec::Chacha20Poly1305);
-        enc.attributes.insert(AttrId::CipherCodec, Zeroizing::new(cipher_codec));
+        enc.attributes
+            .insert(AttrId::CipherCodec, Zeroizing::new(cipher_codec));
         let key_length: Vec<u8> = Varuint(KEY_SIZE).into();
-        enc.attributes.insert(AttrId::CipherKeyLen, Zeroizing::new(key_length));
+        enc.attributes
+            .insert(AttrId::CipherKeyLen, Zeroizing::new(key_length));
         let nonce = cipher.attributes.get(&AttrId::CipherNonce).unwrap();
         enc.attributes.insert(AttrId::CipherNonce, nonce.clone());
         let kdf_codec = cipher.attributes.get(&AttrId::KdfCodec).unwrap();
@@ -647,8 +664,10 @@ mod tests {
         let plain = plain_key_mk();
         let cipher = cipher_kdf_mk();
         let mut enc = encrypt_with(&plain, &cipher);
-        enc.attributes
-            .insert(AttrId::KdfRounds, Zeroizing::new(Varuint::<usize>(31).into()));
+        enc.attributes.insert(
+            AttrId::KdfRounds,
+            Zeroizing::new(Varuint::<usize>(31).into()),
+        );
         let res = decrypt_with(&enc, &cipher);
         assert!(
             matches!(res, Err(Error::Cipher(CipherError::DecryptionFailed))),

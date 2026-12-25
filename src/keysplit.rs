@@ -186,10 +186,7 @@ impl fmt::Debug for SharePayload {
                 "value",
                 &format_args!("[REDACTED {} bytes]", self.value.len()),
             )
-            .field(
-                "verifiers",
-                &self.verifiers.as_ref().map(|v| v.len()),
-            )
+            .field("verifiers", &self.verifiers.as_ref().map(Vec::len))
             .field("dual", &self.dual)
             .finish()
     }
@@ -1265,7 +1262,7 @@ mod tests {
 
         let json: Vec<Vec<u8>> = shares
             .iter()
-            .map(|s| serde_json::to_vec(s).unwrap())
+            .map(|s| serde_json::to_vec(&crate::serde::export_readable(s)).unwrap())
             .collect();
         let from_json: Vec<Multikey> = json
             .iter()
@@ -1405,9 +1402,11 @@ mod tests {
     fn test_combine_rejects_duplicate_share_identifiers() {
         let mk = gen_key(Codec::Ed25519Priv);
         let shares = split(&mk, 2, 3, rand::rng()).unwrap();
-        let identifier = unwrap_share(&shares[0]).unwrap().identifier.clone();
+        let identifier = unwrap_share(&shares[0]).unwrap().identifier;
         let duplicate = rewrapped(&shares[1], move |payload| payload.identifier = identifier);
-        let err = combine(&[shares[0].clone(), duplicate]).unwrap_err().to_string();
+        let err = combine(&[shares[0].clone(), duplicate])
+            .unwrap_err()
+            .to_string();
         assert!(
             err.contains("duplicate share identifier"),
             "a duplicated share identifier recombines twice: {err}"
@@ -1429,7 +1428,9 @@ mod tests {
             dual: None,
         };
         let body = Zeroizing::new(share_payload_body(&payload));
-        let err = share_payload_from_body(body.as_slice()).unwrap_err().to_string();
+        let err = share_payload_from_body(body.as_slice())
+            .unwrap_err()
+            .to_string();
         assert!(
             err.contains("exceeds the limit"),
             "a 3-of-2 share payload decodes: {err}"
