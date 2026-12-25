@@ -5,6 +5,122 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.0.0] - 2026-12-25
+
+### Security
+
+The release consumes the family releases — multi-base 2.0, multi-codec 5.0,
+multi-hash 6.0, multi-sig 5.0, multi-trait 2.0, and multi-util 4.0 — and
+narrows the accepted decode, build, combine, encrypt, and serialize surfaces
+as the security audit findings require. The crate releases as 6.0.0 with
+breaking changes the bullets below mark: the sealed serde buffers, the
+readable serialization of secret keys, the key-encryption contract, the
+`combine` contract, the KDF rounds floor, and the constant-time comparisons
+of the payload types. The lock file stays in the repository.
+
+- MK-01: plain Lamport `sign` refuses with `Error::UnsupportedAlgorithm`,
+  like the XMSS view already does: one plain signature consumes a one-time
+  hash-tree leaf without returning the advanced secret key the next
+  signature builds on. `sign_advance` — which returns the signature
+  together with the advanced key to persist — is the only signing path the
+  crate accepts for Lamport keys. A spent key rejects the next
+  `sign_advance` with `SignError::SpentSigningKey`.
+- MK-02: the key-length checks replace the slice-prefix reads. Every
+  `key_bytes[..N]` read became `<[u8; N]>::try_from` on the exact slice,
+  and the views validate the key length of each codec on build and on
+  decode, so a short or overlong key attribute rejects through the
+  structured `ConversionsError::SecretKeyFailure` /
+  `PublicKeyFailure` errors with the codec and the lengths in the
+  message, instead of decrypting or verifying over truncated material.
+- MK-03: `keysplit::combine` enforces one contract: the share count is at
+  least `t`, every share carries an equal `(t, n, codec, verifiers)` tuple,
+  the share identifiers are unique, and the gf256 seed arm is bound to the
+  Feldman dual (the previously-unexposed no-verifier arm stays unexposed).
+  The share decode rejects a payload whose threshold exceeds its total.
+- MK-04 and MK-10 (breaking): key encryption draws a fresh nonce for every
+  `encrypt` call from `getrandom` and writes it into the encrypted key
+  output; a key attribute whose nonce is missing or malformed rejects with
+  `CipherError::RngFailure`-class errors instead of reusing a stored
+  nonce. The ChaCha20Poly1305 additional authenticated data (the new
+  `chacha20_aad`) binds the ciphertext to its container: the wire codec,
+  the cipher codec and key length, the nonce, and the KDF codec, salt, and
+  rounds, mirroring the multi-sig 5.0.0 threshold-metadata stamp. Legacy
+  ciphertexts without the bound attributes fail authentication. There is
+  no compatibility path and no fallback.
+- MK-05: decryption validates its nonce at the shared `nonce_bytes` choke
+  the cipher view and the encrypted-key path both route through, so a
+  stored nonce of the wrong length rejects on every leg.
+- MK-06 (breaking): the KDF rounds carry a floor of 16.
+  `KdfError::RoundsTooLow` rejects a below-floor builder before the
+  derivation, and the rounds count converts through
+  `u32::try_from` with `KdfError::RoundsTooLarge` instead of a truncating
+  cast.
+- MK-07 and MK-16 (breaking): the sealed serde buffers are
+  `Zeroizing<Vec<u8>>`. The `VbareValue::seal` implementations, the
+  `to_wire` and `to_wire_nonce` helpers, and the three new public seal
+  helpers re-exported from `multi_key::serde` return the wiping buffer
+  while keeping the fallible `Result` contract. `SharePayload` and
+  `DualPayload` (which carries the secret Feldman scalar), the cipher and
+  KDF builders, and the generated secret structs render a redacting
+  `Debug` that prints lengths, never bytes.
+- MK-07 (breaking): `SharePayload` and `DualPayload` drop their derived
+  `PartialEq` and compare in constant time through their canonical bodies
+  (`SharePayload::ct_eq`, `DualPayload::ct_eq`); the derived equality
+  short-circuits on the first differing byte of secret material.
+- MK-08: the whole-value decode consumes the whole slice: `TryFrom<&[u8]>`
+  and the multiformats decode reject trailing bytes with
+  `Error::TrailingBytes` instead of discarding them.
+- MK-09: signature verification requires the signature codec of the
+  signature to equal the expected signature codec of the key being
+  verified, rejecting a structurally-valid foreign-scheme signature with
+  `VerifyError::MismatchedSignatureCodec { signature, key }`.
+- MK-11: the caller-entropy threading covers the stateful keygen paths:
+  the Lamport, Lamport-Merkle, and XMSS keygens draw every random choice
+  from the caller's generator, so identically-seeded generators produce
+  identical key material.
+- MK-12: the bare-ChaCha20 fallback and its `eprintln!` are deleted. The
+  `legacy_chacha20_fallback` feature is an inert alias of `chacha20` so
+  shared CI commands keep working; AEAD authentication failure is always
+  an error, and unauthenticated ciphertext is never returned as if it
+  were valid. `Cargo.toml` documents the alias.
+- MK-13 (breaking): the human-readable serializers refuse a secret key:
+  serializing a key whose codec or attributes carry secret material
+  through the readable forms rejects with a structured error naming the
+  refusal. The explicit opt-in is `export_readable` (the
+  `ExportReadableSecret` view re-exported from `multi_key::serde`); the
+  binary forms and every non-secret key keep their shapes.
+- MK-14: the docs state the stateful-key contract: a Lamport,
+  Lamport-Merkle, or XMSS secret must not be cloned before
+  `sign_advance` — the clone is an independent key whose leaf state
+  forks, and reusing an already-consumed leaf across the fork is the
+  exact reuse the spent-state refusal exists to prevent. The contract
+  sits on the `SharePayload` docs and cites the audited code ranges.
+- MK-15: the Merkle share `sign_advance` keeps every attribute of the
+  input share except the advanced state it rewrites, so a persisted
+  advanced share retains its identity, threshold, and verifier material.
+- MK-17: the diagnostic `println!` of the secp256k1 view is deleted; the
+  keygen failure returns the error, and the `--nocapture` battery check
+  confirms no key material or diagnostic reaches stdout.
+- The readable serializer maps attribute and nonce encodings over the
+  16 MiB varbytes cap to a serialize error (the same defect class the
+  multi-sig 5.0.0 release fixed in its serializer); an oversized
+  attribute rejects with the claimed size and the maximum in the error
+  instead of panicking the readable pass.
+
+### Changed
+
+- XC-08: the `slh-dsa` and `ssh-key` dependencies moved from the RC line
+  (`0.2.0-rc.5`, `0.7.0-rc.11`) to the stable line (`0.2.0`, `0.7.1`)
+  with zero source changes: the RC versions the crate consumed were
+  API-identical to the stable releases. SECURITY.md records the stable
+  move and the RSA notes: RustSec does not track `sad-rsa` for
+  RUSTSEC-2023-0071, and the `pqc` profile excludes the classical RSA,
+  Ed25519, secp256k1, and BLS schemes.
+- The `[lints.rust]` table carries `unsafe_code = "deny"` (the scoped
+  allow of the generated-code module stays in force); SECURITY.md
+  already stated the compile-time enforcement, and now it is true.
+- The lock rides `sad-rsa` to `0.10.7` through the stable `ssh-key`.
+
 ## [5.1.0] - 2026-12-23
 
 ### Added
