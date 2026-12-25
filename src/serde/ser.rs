@@ -19,12 +19,10 @@ impl ser::Serialize for Nonce {
         S: ser::Serializer,
     {
         if serializer.is_human_readable() {
+            let v = Varbytes::encoded_new(self.encoding(), self.nonce.clone())
+                .map_err(|e| ser::Error::custom(e.to_string()))?;
             let mut ss = serializer.serialize_struct(nonce::SIGIL.as_str(), 1)?;
-            ss.serialize_field(
-                "nonce",
-                &Varbytes::encoded_new(self.encoding(), self.nonce.clone())
-                    .expect("nonce is within the default cap"),
-            )?;
+            ss.serialize_field("nonce", &v)?;
             ss.end()
         } else {
             #[cfg(feature = "vbare")]
@@ -62,13 +60,13 @@ where
         .attributes
         .iter()
         .map(|(id, attr)| {
-            (
+            Ok((
                 id.to_string(),
                 Varbytes::encoded_new(mk.encoding(), attr.to_vec())
-                    .expect("attribute is within the default cap"),
-            )
+                    .map_err(|e| ser::Error::custom(e.to_string()))?,
+            ))
         })
-        .collect();
+        .collect::<Result<Vec<_>, S::Error>>()?;
 
     let mut ss = serializer.serialize_struct(mk::SIGIL.as_str(), 3)?;
     ss.serialize_field("codec", &mk.codec)?;
