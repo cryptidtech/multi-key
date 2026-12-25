@@ -265,6 +265,13 @@ pub enum CipherError {
     /// Decryption error
     #[error("Decryption failed")]
     DecryptionFailed,
+    /// RNG failure during encryption
+    ///
+    /// Returned when the OS RNG (`getrandom`) fails to produce the fresh
+    /// per-encryption nonce (e.g. on constrained targets without entropy).
+    /// Propagated from the encryption path instead of panicking.
+    #[error("RNG failure: {0}")]
+    RngFailure(String),
 }
 
 /// Kdf errors created by this library

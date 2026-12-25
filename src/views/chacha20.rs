@@ -163,11 +163,18 @@ impl<'a> CipherView for View<'a> {
             return Err(CipherError::DecryptionFailed.into());
         }
 
-        // get the nonce data from the passed-in Multikey
-        let nonce = {
-            let cattr = dispatch_cipher_attr_view(cipher)?;
-            cattr.nonce_bytes()?
-        };
+        // MK-04: the encrypted key decrypts by the nonce it carries. The
+        // attribute stamps the keystream position the encryption drew for
+        // it, so the cipher multikey no longer fixes the nonce and its own
+        // CipherNonce attribute stays unused here.
+        let nonce = self
+            .mk
+            .attributes
+            .get(&AttrId::CipherNonce)
+            .ok_or(CipherError::MissingNonce)?;
+        if nonce.len() != NONCE_LENGTH {
+            return Err(CipherError::InvalidNonceLen.into());
+        }
 
         // get the key data from the passed-in Multikey
         let key = {
@@ -185,6 +192,15 @@ impl<'a> CipherView for View<'a> {
             attr.key_bytes()?
         };
 
+        // MK-10: authenticate the attribute set. The ciphertext belongs to
+        // the key codec and the cipher and KDF attributes it was stored
+        // under, so a ciphertext of one profile authenticates under no
+        // other, and the legacy form, which sealed over no attribute data
+        // under the cipher multikey's fixed nonce, does not authenticate
+        // here. An attribute stripped from the stored key reads at the
+        // empty form, which the stored ciphertext never sealed.
+        let data = chacha20_aad(self.mk);
+
         // Authenticated decryption (ChaCha20Poly1305): the stored ciphertext is
         // `plaintext || 16-byte Poly1305 tag`, so tampering or a wrong passphrase
         // is rejected rather than silently yielding unauthenticated key bytes.
@@ -193,13 +209,19 @@ impl<'a> CipherView for View<'a> {
         // so unauthenticated ciphertext can never be returned as if it were
         // valid no matter which features are enabled.
         let dec = {
-            use chacha20poly1305::aead::{Aead, KeyInit};
+            use chacha20poly1305::aead::{Aead, KeyInit, Payload};
             use chacha20poly1305::{ChaCha20Poly1305, Nonce as AeadNonce};
             match ChaCha20Poly1305::new_from_slice(&key) {
-                Ok(aead) => match aead.decrypt(AeadNonce::from_slice(&nonce), msg.as_slice()) {
-                    Ok(pt) => Zeroizing::new(pt),
-                    Err(_) => return Err(CipherError::DecryptionFailed.into()),
-                },
+                Ok(aead) => {
+                    let payload = Payload {
+                        msg: msg.as_slice(),
+                        aad: data.as_slice(),
+                    };
+                    match aead.decrypt(AeadNonce::from_slice(nonce), payload) {
+                        Ok(pt) => Zeroizing::new(pt),
+                        Err(_) => return Err(CipherError::DecryptionFailed.into()),
+                    }
+                }
                 Err(_) => return Err(CipherError::InvalidKey.into()),
             }
         };
@@ -229,11 +251,14 @@ impl<'a> CipherView for View<'a> {
             );
         }
 
-        // get the nonce data from the passed-in Multikey
-        let nonce = {
-            let cattr = dispatch_cipher_attr_view(cipher)?;
-            cattr.nonce_bytes()?
-        };
+        // MK-04: the nonce is fresh per encryption, drawn from the OS RNG
+        // (`getrandom`) instead of the cipher multikey's fixed attribute:
+        // one cipher multikey never seals two plaintexts under the same
+        // keystream position. The nonce rides the encrypted key
+        // (CipherNonce below), where the decrypt leg reads it.
+        let mut nonce = vec![0u8; NONCE_LENGTH];
+        getrandom::fill(&mut nonce).map_err(|e| CipherError::RngFailure(e.to_string()))?;
+        let nonce = Zeroizing::new(nonce);
 
         // get the key data from the passed-in Multikey
         let key = {
@@ -251,21 +276,6 @@ impl<'a> CipherView for View<'a> {
             kd.secret_bytes()?
         };
 
-        // Authenticated encryption (ChaCha20Poly1305): output is
-        // `ciphertext || 16-byte Poly1305 tag` so integrity is verified on
-        // decrypt. Same 32-byte key / 12-byte nonce as the bare cipher.
-        let enc = {
-            use chacha20poly1305::aead::{Aead, KeyInit};
-            use chacha20poly1305::{ChaCha20Poly1305, Nonce as AeadNonce};
-            let aead = ChaCha20Poly1305::new_from_slice(&key).map_err(|_| {
-                CipherError::EncryptionFailed("invalid cipher key length".to_string())
-            })?;
-            let ct = aead
-                .encrypt(AeadNonce::from_slice(&nonce), msg.as_slice())
-                .map_err(|_| CipherError::EncryptionFailed("AEAD seal failed".to_string()))?;
-            Zeroizing::new(ct)
-        };
-
         // prepare the cipher attributes
         let cattr = dispatch_cipher_attr_view(cipher)?;
         let cipher_codec: Vec<u8> = crate::payload::codec_body(cipher.codec);
@@ -278,23 +288,79 @@ impl<'a> CipherView for View<'a> {
         let salt = kattr.salt_bytes()?;
         let rounds: Vec<u8> = Varuint(kattr.rounds()?).into();
 
-        // create a copy of the viewed Multikey (self) and add in the encrypted
-        // key data as awell as the kdf and cipher attributes and data so that
-        // the encrypted Multikey is self-describing about how it was encrypted
+        // create a copy of the viewed Multikey (self) and stamp the cipher
+        // and KDF attributes and the fresh nonce of this encryption into it,
+        // so the encrypted Multikey is self-describing about how it was
+        // encrypted and carries the keystream position of its ciphertext
         let mut res = self.mk.clone();
         res.attributes
-            .insert(AttrId::KeyIsEncrypted, is_encrypted.into());
-        res.attributes.insert(AttrId::KeyData, enc);
+            .insert(AttrId::KeyIsEncrypted, Zeroizing::new(is_encrypted));
         res.attributes
-            .insert(AttrId::CipherCodec, cipher_codec.into());
+            .insert(AttrId::CipherCodec, Zeroizing::new(cipher_codec));
         res.attributes
-            .insert(AttrId::CipherKeyLen, key_length.into());
-        res.attributes.insert(AttrId::CipherNonce, nonce);
-        res.attributes.insert(AttrId::KdfCodec, kdf_codec.into());
+            .insert(AttrId::CipherKeyLen, Zeroizing::new(key_length));
+        res.attributes.insert(AttrId::CipherNonce, nonce.clone());
+        res.attributes
+            .insert(AttrId::KdfCodec, Zeroizing::new(kdf_codec));
         res.attributes.insert(AttrId::KdfSalt, salt);
-        res.attributes.insert(AttrId::KdfRounds, rounds.into());
+        res.attributes
+            .insert(AttrId::KdfRounds, Zeroizing::new(rounds));
+
+        // MK-10: compute the authenticated data over the stamped attribute
+        // set and seal the plaintext under it, so the ciphertext belongs to
+        // the attributes it rode. The legacy form — no attribute data under
+        // the cipher multikey's fixed nonce — authenticates here no more.
+        let data = chacha20_aad(&res);
+
+        // Authenticated encryption (ChaCha20Poly1305): output is
+        // `ciphertext || 16-byte Poly1305 tag` so integrity is verified on
+        // decrypt. Same 32-byte key / 12-byte nonce as the bare cipher.
+        let enc = {
+            use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+            use chacha20poly1305::{ChaCha20Poly1305, Nonce as AeadNonce};
+            let aead = ChaCha20Poly1305::new_from_slice(&key).map_err(|_| {
+                CipherError::EncryptionFailed("invalid cipher key length".to_string())
+            })?;
+            let payload = Payload {
+                msg: msg.as_slice(),
+                aad: data.as_slice(),
+            };
+            let ct = aead
+                .encrypt(AeadNonce::from_slice(&nonce), payload)
+                .map_err(|_| CipherError::EncryptionFailed("AEAD seal failed".to_string()))?;
+            Zeroizing::new(ct)
+        };
+
+        // store the ciphertext over the plaintext key bytes
+        res.attributes.insert(AttrId::KeyData, enc);
         Ok(res)
     }
+}
+
+/// The domain tag of the chacha20 encrypted key attribute data.
+const AAD_DOMAIN: &[u8] = b"multi-key chacha20 encryption";
+
+/// The authenticated data of the chacha20 seal: the domain tag, the key
+/// codec of the encrypted key, and the cipher and KDF attribute bodies the
+/// encrypted key stores (MK-10).
+///
+/// The ciphertext belongs to the attribute set it was sealed under, so it
+/// authenticates only under that set: an attribute stripped from the stored
+/// key reads at the empty form here, and the stored ciphertext does not
+/// authenticate against a form its real attribute set never rode.
+fn chacha20_aad(mk: &Multikey) -> Zeroizing<Vec<u8>> {
+    let attr = |id: AttrId| mk.attributes.get(&id).map(|v| v.as_slice());
+    let mut data = Vec::with_capacity(AAD_DOMAIN.len() + 160);
+    data.extend_from_slice(AAD_DOMAIN);
+    let codec: Vec<u8> = Varuint(u64::from(mk.codec)).into();
+    data.extend_from_slice(&codec);
+    crate::mk::encode_varbytes_into(&mut data, attr(AttrId::CipherCodec).unwrap_or(&[]));
+    crate::mk::encode_varbytes_into(&mut data, attr(AttrId::CipherKeyLen).unwrap_or(&[]));
+    crate::mk::encode_varbytes_into(&mut data, attr(AttrId::CipherNonce).unwrap_or(&[]));
+    crate::mk::encode_varbytes_into(&mut data, attr(AttrId::KdfCodec).unwrap_or(&[]));
+    crate::mk::encode_varbytes_into(&mut data, attr(AttrId::KdfSalt).unwrap_or(&[]));
+    crate::mk::encode_varbytes_into(&mut data, attr(AttrId::KdfRounds).unwrap_or(&[]));
+    Zeroizing::new(data)
 }
 
 impl<'a> FingerprintView for View<'a> {
@@ -331,12 +397,13 @@ mod tests {
         }
     }
 
-    /// MK-05: a cipher Multikey whose CipherNonce attribute is not the
-    /// RFC8439 12-byte ChaCha20 nonce must surface a structured
-    /// CipherError at the encrypt leg, never a panic from an unchecked
-    /// nonce slice.
+    /// MK-04: the cipher multikey no longer fixes the nonce of the seal, so
+    /// its CipherNonce reaches no checked slice at the encrypt leg any
+    /// more: even a malformed one never surfaces as a rejection, because
+    /// the encryption draws its own fresh nonce instead.
+    #[cfg(feature = "bcrypt")]
     #[test]
-    fn test_encrypt_wrong_length_nonce_is_a_structured_error() {
+    fn test_encrypt_ignores_a_malformed_cipher_nonce() {
         // a hand-built plain-style Multikey on the cipher codec: the
         // nonce-length property is cipher-read side and independent of the
         // key scheme being sealed
@@ -344,37 +411,53 @@ mod tests {
             .with_key_bytes(&[7u8; 32])
             .try_build()
             .unwrap();
-        let err = ViewBuilder::new(&plain)
-            .cipher(&cipher_multikey(8))
+        // the cipher of the test with the full cipher and KDF attribute set
+        // and one malformed CipherNonce: the nonce the encryption consumes
+        // is its own
+        let cipher = cipher_kdf_mk();
+        let cipher = {
+            let mut cipher = cipher;
+            cipher
+                .attributes
+                .insert(AttrId::CipherNonce, Zeroizing::new(vec![9u8; 8]));
+            cipher
+        };
+        let enc = ViewBuilder::new(&plain)
+            .cipher(&cipher)
             .build()
             .unwrap()
             .encrypt();
         assert!(
-            matches!(err, Err(Error::Cipher(CipherError::InvalidNonceLen))),
-            "an 8-byte cipher nonce must be a structured error, got: {err:?}"
+            matches!(enc, Ok(_)),
+            "the malformed cipher nonce reaches the seal: {enc:?}"
         );
     }
 
-    /// MK-05: the decrypt leg reads its nonce through the same
-    /// attribute view, so the wrong-length nonce refuses there too.
+    /// MK-05 + MK-04: the stored nonce rides the encrypted key, so the
+    /// decrypt leg validates it there: a wrong-length CipherNonce on the
+    /// encrypted key is a structured CipherError, never a panic from an
+    /// unchecked nonce slice.
     #[test]
     fn test_decrypt_wrong_length_nonce_is_a_structured_error() {
         let mut attributes = Attributes::new();
         attributes.insert(AttrId::KeyData, Zeroizing::new(vec![0u8; 64]));
         attributes.insert(AttrId::KeyIsEncrypted, Zeroizing::new(vec![1u8]));
+        // the nonce the decrypt consumes is the one the encrypted key
+        // carries (MK-04), so the malformed length sits on the stored key
+        attributes.insert(AttrId::CipherNonce, Zeroizing::new(vec![7u8; 8]));
         let enc = Multikey {
             codec: Codec::Chacha20Poly1305,
             comment: String::new(),
             attributes,
         };
         let err = ViewBuilder::new(&enc)
-            .cipher(&cipher_multikey(8))
+            .cipher(&cipher_multikey(12))
             .build()
             .unwrap()
             .decrypt();
         assert!(
             matches!(err, Err(Error::Cipher(CipherError::InvalidNonceLen))),
-            "an 8-byte cipher nonce must be a structured error on decrypt, got: {err:?}"
+            "an 8-byte stored nonce must be a structured error on decrypt, got: {err:?}"
         );
     }
 
@@ -389,6 +472,8 @@ mod tests {
         // a blob the AEAD tag check rejects (no valid trailing tag)
         attributes.insert(AttrId::KeyData, Zeroizing::new(vec![0xAAu8; 32]));
         attributes.insert(AttrId::KeyIsEncrypted, Zeroizing::new(vec![1u8]));
+        // the nonce the decrypt consumes rides the encrypted key (MK-04)
+        attributes.insert(AttrId::CipherNonce, Zeroizing::new(vec![9u8; 12]));
         let enc = Multikey {
             codec: Codec::Chacha20Poly1305,
             comment: String::new(),
@@ -408,7 +493,10 @@ mod tests {
     // ── MK-04 + MK-10: one encryption carries one nonce and one bound set ──
 
     /// a plain secret-key Multikey the tests encrypt: one Chacha20Poly1305
-    /// key whose KeyData carries 32 secret bytes and no KeyIsEncrypted
+    /// key whose KeyData carries 32 secret bytes and no KeyIsEncrypted.
+    /// Only the tests that reach the encrypt leg carry the bcrypt gate:
+    /// encrypt dispatches the stamped KdfCodec (BcryptPbkdf) at runtime,
+    /// decrypt does not.
     fn plain_key_mk() -> Multikey {
         let mut attributes = Attributes::new();
         attributes.insert(AttrId::KeyData, Zeroizing::new(vec![0x33u8; KEY_SIZE]));
@@ -440,6 +528,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "bcrypt")]
     fn encrypt_with(mk: &Multikey, cipher: &Multikey) -> Multikey {
         ViewBuilder::new(mk).cipher(cipher).build().unwrap().encrypt().unwrap()
     }
@@ -452,6 +541,7 @@ mod tests {
     /// plaintext under one cipher multikey never share the keystream
     /// position: the outputs carry different nonce bytes and different
     /// ciphertexts, whatever the cipher multikey's fixed nonce says.
+    #[cfg(feature = "bcrypt")]
     #[test]
     fn test_encrypt_draws_a_fresh_nonce_per_call() {
         let plain = plain_key_mk();
@@ -476,6 +566,7 @@ mod tests {
     /// key decrypts by the nonce bytes it carries, not by the nonce of the
     /// passed-in cipher multikey, so corrupting the stored nonce cannot be
     /// papered over by a cipher whose nonce still matches the ciphertext.
+    #[cfg(feature = "bcrypt")]
     #[test]
     fn test_decrypt_binds_the_nonce_to_the_encrypted_key() {
         let plain = plain_key_mk();
@@ -498,6 +589,7 @@ mod tests {
     /// ciphertext sealed over no attribute data under the cipher multikey's
     /// fixed nonce — authenticates under the new decrypt leg no more.
     #[test]
+    #[allow(deprecated)]
     fn test_decrypt_rejects_ciphertext_without_the_bound_attributes() {
         use chacha20poly1305::aead::{Aead, KeyInit};
         use chacha20poly1305::{ChaCha20Poly1305, Nonce as AeadNonce};
@@ -549,6 +641,7 @@ mod tests {
     /// authenticate under a set whose salt, rounds, or cipher length moved,
     /// so a key encrypted under one profile can never be presented under
     /// another.
+    #[cfg(feature = "bcrypt")]
     #[test]
     fn test_decrypt_binds_the_cipher_and_kdf_attributes() {
         let plain = plain_key_mk();
