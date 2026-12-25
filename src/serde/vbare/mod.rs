@@ -44,7 +44,7 @@
 //! use multi_util::serde::vbare::VbareValue;
 //!
 //! let nonce = Nonce::null();
-//! let sealed = nonce.seal();
+//! let sealed = nonce.seal().unwrap();
 //! // the schema version of two bytes, then the length-prefixed content
 //! assert_eq!(sealed[0..2], [0x01, 0x00]);
 //! let opened = Nonce::open(&sealed).unwrap();
