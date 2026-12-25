@@ -993,16 +993,15 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "frodo-kem-rs"
-version = "0.9.2"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d03ca37311f71940d8e032105c608da2f4d04c2af239efe5e2c413ddecbee5c0"
+checksum = "0bccc41b4d6ce780f18734fbe8cf0b66f91ab09a5d3b164c45e4c13792e7a981"
 dependencies = [
  "aes",
  "ctutils",
  "hybrid-array",
  "kem",
  "rand_core 0.10.1",
- "serdect",
  "shake",
  "thiserror",
  "zeroize",
