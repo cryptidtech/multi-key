@@ -483,4 +483,129 @@ mod tests {
             "a short BLS12-381 signature payload must reject as bad signature"
         );
     }
+
+    /// MK-09: verify binds the declared signature codec to the verified
+    /// key's scheme. A valid signature relabeled with another scheme's
+    /// multisig codec rejects instead of accepting on byte shape alone;
+    /// the canonically coded signature still verifies.
+    #[cfg(all(feature = "secp256k1", feature = "xmss", feature = "ml-dsa"))]
+    #[test]
+    fn test_verify_rejects_a_relabeled_signature() {
+        let mut rng = rand::rng();
+
+        // relabel a Multisig's codec, keeping its signature bytes
+        let relabel = |ms: &Multisig, codec: Codec| -> Multisig {
+            let bytes = ViewBuilder::new(ms)
+                .data()
+                .build()
+                .unwrap()
+                .sig_bytes()
+                .unwrap();
+            ms::Builder::new(codec)
+                .with_signature_bytes(&bytes)
+                .try_build()
+                .unwrap()
+        };
+
+        // Ed25519: a valid 64-byte signature relabeled Es256KMsig
+        let sk = Builder::new_from_random_bytes(Codec::Ed25519Priv, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let pk = MkViewBuilder::new(&sk)
+            .conv()
+            .build()
+            .unwrap()
+            .to_public_key()
+            .unwrap();
+        let vc = MkViewBuilder::new(&pk).verify().build().unwrap();
+        let ms = MkViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign(b"m", false, None)
+            .unwrap();
+        vc.verify(&ms, Some(b"m")).unwrap();
+        let res = vc.verify(&relabel(&ms, Codec::Es256KMsig), Some(b"m"));
+        assert!(
+            res.is_err(),
+            "an Es256KMsig-labeled signature must not verify under Ed25519, got {res:?}"
+        );
+
+        // secp256k1: a valid 64-byte signature relabeled EddsaMsig
+        let sk = Builder::new_from_random_bytes(Codec::Secp256K1Priv, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let pk = MkViewBuilder::new(&sk)
+            .conv()
+            .build()
+            .unwrap()
+            .to_public_key()
+            .unwrap();
+        let vc = MkViewBuilder::new(&pk).verify().build().unwrap();
+        let ms = MkViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign(b"m", false, None)
+            .unwrap();
+        vc.verify(&ms, Some(b"m")).unwrap();
+        let res = vc.verify(&relabel(&ms, Codec::EddsaMsig), Some(b"m"));
+        assert!(
+            res.is_err(),
+            "an EddsaMsig-labeled signature must not verify under secp256k1, got {res:?}"
+        );
+
+        // XMSS: the same chain signature relabeled with the taller tree's
+        // codec must refuse; the canonical codec still verifies
+        let sk = Builder::new_from_random_bytes(Codec::XmssSha210256Priv, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let pk = MkViewBuilder::new(&sk)
+            .conv()
+            .build()
+            .unwrap()
+            .to_public_key()
+            .unwrap();
+        let vc = MkViewBuilder::new(&pk).verify().build().unwrap();
+        let ms = MkViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign(b"m", false, None)
+            .unwrap();
+        vc.verify(&ms, Some(b"m")).unwrap();
+        let res = vc.verify(&relabel(&ms, Codec::XmssSha216256Msig), Some(b"m"));
+        assert!(
+            res.is_err(),
+            "a XmssSha216256Msig-labeled signature must not verify under XmssSha210256, got {res:?}"
+        );
+
+        // ML-DSA: a valid 65-family signature relabeled EddsaMsig
+        let sk = Builder::new_from_random_bytes(Codec::MlDsa65Priv, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let pk = MkViewBuilder::new(&sk)
+            .conv()
+            .build()
+            .unwrap()
+            .to_public_key()
+            .unwrap();
+        let vc = MkViewBuilder::new(&pk).verify().build().unwrap();
+        let ms = MkViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign(b"m", false, None)
+            .unwrap();
+        vc.verify(&ms, Some(b"m")).unwrap();
+        let res = vc.verify(&relabel(&ms, Codec::EddsaMsig), Some(b"m"));
+        assert!(
+            res.is_err(),
+            "an EddsaMsig-labeled signature must not verify under ML-DSA-65, got {res:?}"
+        );
+    }
 }
