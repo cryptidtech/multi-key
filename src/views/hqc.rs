@@ -3,6 +3,9 @@
 //!
 //! The private key is the full HQC decapsulation key, which embeds the
 //! encapsulation key, so the public key is recovered without a separate seed.
+//! The bytes are the reference HQC secret-key encoding of the FIPS 207
+//! initial public draft (`hqc-kem` is pinned to 0.1.0-rc.3 for that reason);
+//! keys may need migration if the final standard changes the encoding.
 //! Key sizes in bytes:
 //!
 //! | Parameter set | Public key | Private key | Ciphertext |
@@ -283,7 +286,9 @@ impl<'a> SealView for View<'a> {
         let pub_bytes = self.key_bytes()?;
         let (kem_ct, shared_secret) = level.encapsulate(&pub_bytes, &mut rand::rng())?;
 
-        // Derive AEAD key from shared secret via HKDF
+        // Derive AEAD key from shared secret via HKDF. HQC-KEM is an
+        // FO-transform KEM whose shared secret already binds the ciphertext
+        // and the public key, so the HKDF needs no extra context.
         let key_len = aead::key_size(aead_codec)?;
         let aead_key = aead::derive_aead_key(&shared_secret, HQC_SEAL_INFO, key_len)?;
 
@@ -315,7 +320,9 @@ impl<'a> OpenView for View<'a> {
         let secret_bytes = dispatch_data_view(self.mk)?.secret_bytes()?;
         let shared_secret = level.decapsulate(&secret_bytes, &kem_ct)?;
 
-        // Derive AEAD key from shared secret via HKDF
+        // Derive AEAD key from shared secret via HKDF. HQC-KEM is an
+        // FO-transform KEM whose shared secret already binds the ciphertext
+        // and the public key, so the HKDF needs no extra context.
         let key_len = aead::key_size(aead_codec)?;
         let aead_key = aead::derive_aead_key(&shared_secret, HQC_SEAL_INFO, key_len)?;
 
@@ -332,10 +339,24 @@ mod tests {
     use crate::ViewBuilder;
     use crate::mk::HQC_KEY_CODECS;
 
-    /// The first known-answer vector (count = 0) of the HQC-128 KAT file
-    /// `hqc-1.rsp` shipped with `hqc-kem` 0.1.0-rc.3, which matches the
-    /// reference implementation. Lines: sk, pk, ct, ss.
-    const HQC128_KAT0: &str = include_str!("../../tests/data/hqc128_kat0.txt");
+    /// The first known-answer vector (count = 0) of each HQC KAT file
+    /// shipped with `hqc-kem` 0.1.0-rc.3 (`hqc-1.rsp`, `hqc-3.rsp`,
+    /// `hqc-5.rsp`), which matches the reference implementation.
+    /// Lines: sk, pk, ct, ss.
+    const KAT0: [(Codec, &str); 3] = [
+        (
+            Codec::Hqc128Priv,
+            include_str!("../../tests/data/hqc128_kat0.txt"),
+        ),
+        (
+            Codec::Hqc192Priv,
+            include_str!("../../tests/data/hqc192_kat0.txt"),
+        ),
+        (
+            Codec::Hqc256Priv,
+            include_str!("../../tests/data/hqc256_kat0.txt"),
+        ),
+    ];
 
     /// One known-answer vector.
     struct Kat {
@@ -345,8 +366,8 @@ mod tests {
         ss: Vec<u8>,
     }
 
-    fn kat0() -> Kat {
-        let mut lines = HQC128_KAT0.lines().map(|l| hex::decode(l.trim()).unwrap());
+    fn parse_kat(text: &str) -> Kat {
+        let mut lines = text.lines().map(|l| hex::decode(l.trim()).unwrap());
         let mut next = || lines.next().unwrap();
         Kat {
             sk: next(),
@@ -372,37 +393,34 @@ mod tests {
 
     #[test]
     fn test_hqc_kat0_public_key_and_decapsulation() {
-        let Kat {
-            sk,
-            pk: pk_kat,
-            ct,
-            ss,
-        } = kat0();
-        assert_eq!(sk.len(), 2321);
-        assert_eq!(ct.len(), 4433);
+        for (codec, text) in KAT0 {
+            let Kat {
+                sk,
+                pk: pk_kat,
+                ct,
+                ss,
+            } = parse_kat(text);
+            let level = Level::of_private(codec).unwrap();
 
-        let mk = Builder::new(Codec::Hqc128Priv)
-            .with_key_bytes(&sk)
-            .try_build()
-            .unwrap();
-        let pk = ViewBuilder::new(&mk)
-            .conv()
-            .build()
-            .unwrap()
-            .to_public_key()
-            .unwrap();
-        assert_eq!(pk.codec, Codec::Hqc128Pub);
-        let pk_bytes = ViewBuilder::new(&pk)
-            .data()
-            .build()
-            .unwrap()
-            .key_bytes()
-            .unwrap();
-        assert_eq!(pk_bytes.len(), 2241);
-        assert_eq!(pk_bytes.as_slice(), pk_kat.as_slice());
+            let mk = Builder::new(codec).with_key_bytes(&sk).try_build().unwrap();
+            let pk = ViewBuilder::new(&mk)
+                .conv()
+                .build()
+                .unwrap()
+                .to_public_key()
+                .unwrap();
+            assert_eq!(pk.codec, level.public_codec(), "{codec}");
+            let pk_bytes = ViewBuilder::new(&pk)
+                .data()
+                .build()
+                .unwrap()
+                .key_bytes()
+                .unwrap();
+            assert_eq!(pk_bytes.as_slice(), pk_kat.as_slice(), "{codec}");
 
-        let decapsulated = Level::Hqc128.decapsulate(&sk, &ct).unwrap();
-        assert_eq!(decapsulated.as_slice(), ss.as_slice());
+            let decapsulated = level.decapsulate(&sk, &ct).unwrap();
+            assert_eq!(decapsulated.as_slice(), ss.as_slice(), "{codec}");
+        }
     }
 
     #[test]

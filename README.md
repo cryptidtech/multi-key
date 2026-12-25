@@ -100,7 +100,7 @@ The McEliece views compile only with the `deprecated` cargo feature and are excl
 | sntrup | `Sntrup761Pub`/`Priv`, `Sntrup857Pub`/`Priv`, `Sntrup953Pub`/`Priv`, `Sntrup1013Pub`/`Priv`, `Sntrup1277Pub`/`Priv` | 761, 857, 953, 1013, 1277 |
 | Deprecated Classic McEliece | `Mceliece348864Pub` / `Mceliece348864Priv` | 348864; behind the `deprecated` feature |
 | FrodoKEM | `FrodoKem640AesPub`/`Priv`, `FrodoKem976AesPub`/`Priv`, `FrodoKem1344AesPub`/`Priv`, `FrodoKem640ShakePub`/`Priv`, `FrodoKem976ShakePub`/`Priv`, `FrodoKem1344ShakePub`/`Priv` | 640/976/1344 × AES/SHAKE |
-| HQC | `Hqc128Pub`/`Priv`, `Hqc192Pub`/`Priv`, `Hqc256Pub`/`Priv` | 128, 192, 256; FIPS 207 (draft) via `hqc-kem`; the private key is the full decapsulation key |
+| HQC | `Hqc128Pub`/`Priv`, `Hqc192Pub`/`Priv`, `Hqc256Pub`/`Priv` | 128, 192, 256; FIPS 207 (draft) via `hqc-kem` pinned to `=0.1.0-rc.3`; the private key is the full decapsulation key in the reference FIPS 207 initial-public-draft encoding, which may need migration at the final standard |
 | BLS12-381 TimeCrypt | (uses the G1/G2 codecs above) | Pairing-based KEM built into the BLS views |
 
 ### Hybrid Signing (Classical + Post-Quantum)
