@@ -22,6 +22,9 @@ use crate::kdf::SALT_LENGTH;
 
 pub const KEY_SIZE: usize = poly1305::KEY_SIZE;
 
+/// The RFC8439 ChaCha20 nonce length in bytes.
+pub(crate) const NONCE_LENGTH: usize = 12;
+
 pub(crate) struct View<'a> {
     mk: &'a Multikey,
     cipher: Option<&'a Multikey>,
@@ -100,6 +103,13 @@ impl<'a> CipherAttrView for View<'a> {
             .attributes
             .get(&AttrId::CipherNonce)
             .ok_or(CipherError::MissingNonce)?;
+
+        // MK-05: an RFC8439 ChaCha20 nonce is 12 bytes; any other length
+        // is a cipher Multikey that would panic the encrypt and decrypt
+        // legs at the checked slice below, so refuse it structurally.
+        if nonce.len() != NONCE_LENGTH {
+            return Err(CipherError::InvalidNonceLen.into());
+        }
 
         let nonce = Nonce::clone_from_slice(nonce);
 
@@ -347,10 +357,7 @@ mod tests {
     fn cipher_multikey(nonce_len: usize) -> Multikey {
         let mut attributes = Attributes::new();
         attributes.insert(AttrId::KeyData, Zeroizing::new(vec![7u8; KEY_SIZE]));
-        attributes.insert(
-            AttrId::CipherNonce,
-            Zeroizing::new(vec![9u8; nonce_len]),
-        );
+        attributes.insert(AttrId::CipherNonce, Zeroizing::new(vec![9u8; nonce_len]));
         Multikey {
             codec: Codec::Chacha20Poly1305,
             comment: String::new(),
