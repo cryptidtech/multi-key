@@ -3685,6 +3685,36 @@ mod tests {
             .unwrap();
     }
 
+    /// MK-08: the whole-value decode rejects trailing bytes after the
+    /// first Multikey wire body instead of silently dropping them; the
+    /// stream decoder keeps handing back the unread tail.
+    #[test]
+    fn test_try_from_rejects_trailing_bytes() {
+        let mut rng = rand::rng();
+        let mk = Builder::new_from_random_bytes(Codec::Ed25519Priv, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let wire = Vec::<u8>::from(&mk);
+
+        // the whole body decodes to the same value
+        assert_eq!(Multikey::try_from(wire.as_slice()).unwrap(), mk);
+
+        // a byte of trailing tampering rejects
+        let mut tampered = wire.clone();
+        tampered.push(0xab);
+        let err = Multikey::try_from(tampered.as_slice()).unwrap_err();
+        assert!(
+            matches!(err, Error::TrailingBytes(1)),
+            "one trailing byte must reject as TrailingBytes, got {err:?}"
+        );
+
+        // the stream decoder keeps its tail handback contract
+        let (_, rest) = Multikey::try_decode_from(tampered.as_slice()).unwrap();
+        assert_eq!(rest, [0xabu8].as_slice());
+        assert!(Multikey::try_decode_from(wire.as_slice()).unwrap().1.is_empty());
+    }
+
     /// the multikey wire bytes of a plain fixture key: the canonical encoding
     /// of a key with the hardcoded key material in one `KeyData` attribute and
     /// no comment, for tests that decode a key instead of generating one

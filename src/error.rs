@@ -95,6 +95,13 @@ pub enum Error {
         /// The configured maximum decoded size
         max: usize,
     },
+    /// Trailing bytes follow the Multikey wire body
+    ///
+    /// Returned by the whole-value decode `Multikey::try_from` when the
+    /// input carries bytes beyond the first Multikey: the decode reports
+    /// the exact count of the unread bytes instead of dropping them.
+    #[error("{0} trailing bytes follow the Multikey wire body")]
+    TrailingBytes(usize),
     /// Incorrect Multikey sigil
     #[error("Missing Multikey sigil")]
     MissingSigil,
@@ -454,6 +461,7 @@ impl Error {
             Self::DuplicateAttribute(_) => "DuplicateAttribute",
             Self::TooManyAttributes(_, _) => "TooManyAttributes",
             Self::InputTooLarge { .. } => "InputTooLarge",
+            Self::TrailingBytes(_) => "TrailingBytes",
             Self::MissingSigil => "MissingSigil",
             Self::UnsupportedAlgorithm(_) => "UnsupportedAlgorithm",
         }
