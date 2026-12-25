@@ -1130,4 +1130,55 @@ mod tests {
             .verify(&combined, Some(msg))
             .unwrap();
     }
+
+    /// MK-11: the lamport-family keygen arms route the caller rng through,
+    /// so identically-seeded generators mint identical keys. With the
+    /// defect, each arm ignores the rng and draws from the thread rng, so
+    /// the same seed yields different keys and no seed contract holds.
+    #[test]
+    fn test_keygen_honors_a_seeded_rng() {
+        use rand::SeedableRng;
+
+        // plain Lamport: one sha3-256 chain set
+        let mut a = rand::rngs::StdRng::seed_from_u64(7);
+        let mut b = rand::rngs::StdRng::seed_from_u64(7);
+        let ka = MkBuilder::new_from_random_bytes(Codec::LamportSha3256Priv, &mut a)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let kb = MkBuilder::new_from_random_bytes(Codec::LamportSha3256Priv, &mut b)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let wa = Vec::<u8>::from(&ka);
+        let wb = Vec::<u8>::from(&kb);
+        assert!(
+            wa == wb,
+            "identically-seeded sha3-256 lamport keygen must mint one key \
+             ({} vs {} bytes)",
+            wa.len(),
+            wb.len()
+        );
+
+        // merkle Lamport: depth-1 default tree
+        let mut a = rand::rngs::StdRng::seed_from_u64(7);
+        let mut b = rand::rngs::StdRng::seed_from_u64(7);
+        let ka = MkBuilder::new_from_random_bytes(Codec::LamportMerkleSha3256Priv, &mut a)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let kb = MkBuilder::new_from_random_bytes(Codec::LamportMerkleSha3256Priv, &mut b)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let wa = Vec::<u8>::from(&ka);
+        let wb = Vec::<u8>::from(&kb);
+        assert!(
+            wa == wb,
+            "identically-seeded merkle-lamport keygen must mint one key \
+             ({} vs {} bytes)",
+            wa.len(),
+            wb.len()
+        );
+    }
 }
