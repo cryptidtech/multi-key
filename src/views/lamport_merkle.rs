@@ -1627,4 +1627,68 @@ mod tests {
             "third share sign_advance must report a spent signing key, got {spent:?}"
         );
     }
+
+    /// MK-15: the advanced key `sign_advance` returns must be a drop-in
+    /// continuation of the signing key: comment, advanced key bytes, and
+    /// the Depth attribute all carry over, and the continuation signs the
+    /// next leaf against the same public key. Register row not confirmed
+    /// (the rebuild carries the full state); this pins the contract.
+    #[cfg(not(feature = "pqc"))]
+    #[test]
+    fn test_sign_advance_keeps_comment_key_bytes_and_depth() {
+        // a comment set after keygen proves the rebuild copies it rather
+        // than re-deriving an empty one
+        let sk = {
+            let mut k = build_priv(Codec::LamportMerkleSha3256Priv, 2);
+            k.comment = "mk15 keeper".to_string();
+            k
+        };
+        let pk = ViewBuilder::new(&sk)
+            .conv()
+            .build()
+            .unwrap()
+            .to_public_key()
+            .unwrap();
+
+        let (sig0, advanced) = ViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(b"mk15 leaf zero", false, None)
+            .unwrap();
+
+        // comment and depth carry over
+        assert_eq!(
+            advanced.comment, sk.comment,
+            "sign_advance must carry the comment into the advanced key"
+        );
+        assert_eq!(
+            advanced.attributes.get(&AttrId::Depth).map(|b| b[0]),
+            Some(2),
+            "sign_advance must carry the Depth attribute into the advanced key"
+        );
+
+        // the key bytes advanced: they are no longer the spent leaf's bytes
+        let sk_bytes = View::try_from(&sk).unwrap().key_bytes().unwrap();
+        let adv_bytes = View::try_from(&advanced).unwrap().key_bytes().unwrap();
+        assert_ne!(
+            sk_bytes, adv_bytes,
+            "sign_advance must return advanced key bytes"
+        );
+
+        // the continuation signs the next leaf against the same public key
+        let (sig1, _advanced2) = ViewBuilder::new(&advanced)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(b"mk15 leaf one", false, None)
+            .unwrap();
+        let verify = ViewBuilder::new(&pk).verify().build().unwrap();
+        verify.verify(&sig0, Some(b"mk15 leaf zero")).unwrap();
+        verify.verify(&sig1, Some(b"mk15 leaf one")).unwrap();
+        assert!(
+            verify.verify(&sig0, Some(b"mk15 leaf one")).is_err(),
+            "leaf zero's signature must not verify for leaf one's message"
+        );
+    }
 }
