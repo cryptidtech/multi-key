@@ -346,7 +346,7 @@ impl<'a> FingerprintView for View<'a> {
     }
 }
 
-#[cfg(all(test, feature = "chacha20", feature = "curve25519"))]
+#[cfg(all(test, feature = "chacha20"))]
 mod tests {
     use super::*;
     use crate::ViewBuilder;
@@ -371,7 +371,10 @@ mod tests {
     /// nonce slice.
     #[test]
     fn test_encrypt_wrong_length_nonce_is_a_structured_error() {
-        let plain = crate::Builder::new(Codec::Ed25519Priv)
+        // a hand-built plain-style Multikey on the cipher codec: the
+        // nonce-length property is cipher-read side and independent of the
+        // key scheme being sealed
+        let plain = crate::Builder::new(Codec::Chacha20Poly1305)
             .with_key_bytes(&[7u8; 32])
             .try_build()
             .unwrap();
@@ -394,7 +397,7 @@ mod tests {
         attributes.insert(AttrId::KeyData, Zeroizing::new(vec![0u8; 64]));
         attributes.insert(AttrId::KeyIsEncrypted, Zeroizing::new(vec![1u8]));
         let enc = Multikey {
-            codec: Codec::Ed25519Priv,
+            codec: Codec::Chacha20Poly1305,
             comment: String::new(),
             attributes,
         };
