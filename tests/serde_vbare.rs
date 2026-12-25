@@ -103,7 +103,7 @@ fn test_sealed_body_wraps_share_payload() {
 
     // the outer wire of this build wraps the share payload sealed: the
     // schema version header, then the body, inside the attribute value
-    let sealed = share.seal();
+    let sealed = share.seal().unwrap();
     assert_eq!(
         sealed[0..2],
         [0x01, 0x00],
@@ -137,7 +137,7 @@ fn test_sealed_body_keeps_ciphertext_attr_plain() {
         Zeroizing::new(vec![0xde, 0xad]),
     );
 
-    let sealed = mk.seal();
+    let sealed = mk.seal().unwrap();
     assert_eq!(sealed[0..2], [0x01, 0x00]);
     let mut tail = u64::from(u8::from(AttrId::EncryptedThresholdMeta)).encode_into();
     tail.push(0x02); // the value length

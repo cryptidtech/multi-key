@@ -117,7 +117,10 @@ pub(crate) fn codec_split_body(bytes: &[u8]) -> Result<(Codec, &[u8]), Error> {
 ///
 /// In a build with `vbare` and without `multiformats` the sealed form is the
 /// one wire form, and the sigil of the multiformats form is absent with it.
-#[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+#[cfg(all(
+    not(all(feature = "vbare", not(feature = "multiformats"))),
+    any(feature = "threshold", test)
+))]
 pub(crate) const THRESHOLD_PARTICIPANT_SIGIL: u64 = 0x00d0_4034;
 
 /// The sigil of the marker participant registry payload, from the
@@ -128,7 +131,10 @@ pub(crate) const THRESHOLD_PARTICIPANTS_SIGIL: u64 = 0x00d0_4035;
 ///
 /// In a build with `vbare` and without `multiformats` the sealed form is the
 /// one wire form, and the sigil of the multiformats form is absent with it.
-#[cfg(not(all(feature = "vbare", not(feature = "multiformats"))))]
+#[cfg(all(
+    not(all(feature = "vbare", not(feature = "multiformats"))),
+    any(feature = "threshold", test)
+))]
 pub(crate) const KEYSPLIT_SCHEME_SIGIL: u64 = 0x00d0_4036;
 
 /// The sigil of the key-split dual payload, from the multi-codec table

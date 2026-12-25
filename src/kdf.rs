@@ -3,6 +3,7 @@ use crate::{AttrId, Error, Multikey, error::KdfError, mk::Attributes};
 use multi_codec::Codec;
 use multi_util::Varuint;
 use rand_core::CryptoRng;
+use std::fmt;
 use zeroize::Zeroizing;
 
 /// KDF salt length in bytes, shared by the bcrypt view and the cipher views
@@ -10,12 +11,36 @@ use zeroize::Zeroizing;
 #[cfg(any(feature = "bcrypt", feature = "chacha20"))]
 pub(crate) const SALT_LENGTH: usize = 32;
 
+/// The BCrypt PBKDF rounds floor: a derive under this cost is cheap enough
+/// to make an offline search of the passphrase viable, so the derive
+/// refuses it (MK-06).
+#[cfg(feature = "bcrypt")]
+pub(crate) const KDF_ROUNDS_FLOOR: usize = 16;
+
 /// Multikey builder constructs kdf multikeys.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Builder {
     codec: Codec,
     salt: Option<Zeroizing<Vec<u8>>>,
     rounds: Option<Zeroizing<Vec<u8>>>,
+}
+
+impl fmt::Debug for Builder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let salt = match &self.salt {
+            Some(v) => format!("[REDACTED {} bytes]", v.len()),
+            None => String::from("None"),
+        };
+        let rounds = match &self.rounds {
+            Some(v) => format!("[REDACTED {} bytes]", v.len()),
+            None => String::from("None"),
+        };
+        f.debug_struct("Builder")
+            .field("codec", &self.codec)
+            .field("salt", &salt)
+            .field("rounds", &rounds)
+            .finish()
+    }
 }
 
 impl Builder {
@@ -102,7 +127,7 @@ mod tests {
         let salt = hex::decode("8bb78be51ac7cc98f44e38947ff8a128764ec039b89687a790dfa8444ba97682")
             .unwrap();
         let kdfmk = Builder::new(Codec::BcryptPbkdf)
-            .with_rounds(10)
+            .with_rounds(16)
             .with_salt(&salt)
             .try_build()
             .unwrap();
@@ -123,15 +148,35 @@ mod tests {
         let kattr = ViewBuilder::new(&ciphermk).kdf_attr().build().unwrap();
         assert_eq!(Codec::BcryptPbkdf, kattr.kdf_codec().unwrap());
         assert_eq!(salt, kattr.salt_bytes().unwrap().to_vec());
-        assert_eq!(10, kattr.rounds().unwrap());
+        assert_eq!(16, kattr.rounds().unwrap());
 
         let kd = ViewBuilder::new(&ciphermk).data().build().unwrap();
         assert_eq!(
             vec![
-                119, 109, 13, 221, 140, 26, 88, 179, 135, 17, 119, 25, 176, 99, 5, 2, 203, 25, 82,
-                16, 161, 246, 176, 139, 8, 101, 174, 7, 240, 67, 237, 107
+                134, 126, 123, 12, 203, 181, 181, 77, 14, 73, 130, 139, 247, 79, 115, 89, 212, 34,
+                92, 2, 109, 53, 131, 36, 194, 241, 240, 168, 117, 132, 92, 236
             ],
             kd.secret_bytes().unwrap().to_vec()
+        );
+    }
+
+    // ── MK-16: the kdf builder never prints its salt ─────────────────────
+
+    /// the Debug of a kdf builder redacts the salt and rounds buffers:
+    /// they print their presence and length, never their bytes
+    #[test]
+    fn test_kdf_builder_debug_redacts_the_salt() {
+        let builder = Builder::new(Codec::BcryptPbkdf)
+            .with_salt(&[0x08u8; SALT_LENGTH])
+            .with_rounds(16);
+        let dbg = format!("{builder:?}");
+        assert!(
+            dbg.contains("[REDACTED"),
+            "the kdf builder debug prints unredacted salt bytes: {dbg}"
+        );
+        assert!(
+            !dbg.contains("[8, 8"),
+            "the kdf builder debug prints the salt bytes: {dbg}"
         );
     }
 }

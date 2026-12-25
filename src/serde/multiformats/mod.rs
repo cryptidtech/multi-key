@@ -16,11 +16,17 @@
 //! read the wrapped attributes, and the binary serde form of the
 //! `multiformats` build goes through them.
 
-/// The multiformats wire bytes of a `Multikey`, exactly as the binary serde
-/// form writes them
 #[cfg(feature = "serde")]
-pub(crate) fn to_wire(value: &crate::Multikey) -> Vec<u8> {
-    value.into()
+use zeroize::Zeroizing;
+
+/// The multiformats wire bytes of a [`Multikey`], exactly as the binary serde
+/// form writes them
+///
+/// The encoding carries the secret key bytes of the attributes, so the
+/// returned buffer wipes itself when the caller is done with it (MK-07).
+#[cfg(feature = "serde")]
+pub(crate) fn to_wire(value: &crate::Multikey) -> Zeroizing<Vec<u8>> {
+    Zeroizing::new(value.into())
 }
 
 /// The multiformats wire bytes of a `Nonce`, exactly as the binary serde

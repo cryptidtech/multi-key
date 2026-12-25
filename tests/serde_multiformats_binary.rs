@@ -8,23 +8,33 @@
 //! every key that carries no payload attribute is unchanged. This target
 //! needs the `serde` and `multiformats` features.
 
-#[cfg(not(feature = "pqc"))]
+#[cfg(all(not(feature = "pqc"), feature = "curve25519"))]
 use multi_base::Base;
-#[cfg(not(feature = "pqc"))]
+#[cfg(all(
+    not(feature = "pqc"),
+    any(feature = "curve25519", all(feature = "threshold", feature = "p256"))
+))]
 use multi_codec::Codec;
-#[cfg(not(feature = "pqc"))]
+#[cfg(all(not(feature = "pqc"), feature = "curve25519"))]
 use multi_hash::EncodedMultihash;
-#[cfg(not(feature = "pqc"))]
+#[cfg(all(not(feature = "pqc"), feature = "curve25519"))]
 use multi_trait::EncodeInto;
 use multi_trait::Null;
-#[cfg(not(feature = "pqc"))]
+#[cfg(all(not(feature = "pqc"), feature = "curve25519"))]
 use multi_util::CodecInfo;
 use serde_test::{Configure, Token, assert_de_tokens, assert_de_tokens_error, assert_tokens};
 
-#[cfg(not(feature = "pqc"))]
-use multi_key::{AttrId, Builder, ViewBuilder};
+#[cfg(all(not(feature = "pqc"), all(feature = "threshold", feature = "p256")))]
+use multi_key::AttrId;
+#[cfg(all(
+    not(feature = "pqc"),
+    any(feature = "curve25519", all(feature = "threshold", feature = "p256"))
+))]
+use multi_key::Builder;
+#[cfg(all(not(feature = "pqc"), feature = "curve25519"))]
+use multi_key::ViewBuilder;
 use multi_key::{Multikey, nonce};
-#[cfg(not(feature = "pqc"))]
+#[cfg(all(not(feature = "pqc"), all(feature = "threshold", feature = "p256")))]
 use zeroize::Zeroizing;
 
 #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
@@ -52,7 +62,7 @@ fn test_serde_macros() {
         .unwrap();
     let skh = {
         let fv = ViewBuilder::new(&sk).fingerprint().build().unwrap();
-        EncodedMultihash::new(Base::Base58Btc, fv.fingerprint(Codec::Blake2S256).unwrap())
+        EncodedMultihash::new(Base::Base58Btc, fv.fingerprint(Codec::Blake2S256).unwrap()).unwrap()
     };
     let pk = {
         let cv = ViewBuilder::new(&sk).conv().build().unwrap();
@@ -60,7 +70,7 @@ fn test_serde_macros() {
     };
     let pkh = {
         let fv = ViewBuilder::new(&sk).fingerprint().build().unwrap();
-        EncodedMultihash::new(Base::Base58Btc, fv.fingerprint(Codec::Blake2S256).unwrap())
+        EncodedMultihash::new(Base::Base58Btc, fv.fingerprint(Codec::Blake2S256).unwrap()).unwrap()
     };
 
     let mut w1 = Wrapper::default();
@@ -74,7 +84,21 @@ fn test_serde_macros() {
     };
     let w2: Wrapper = ciborium::from_reader(b.as_slice()).unwrap();
     assert_eq!(w1, w2);
-    let s = serde_json::to_string(&w1).unwrap();
+    // the readable pass of the map carries a secret key, so every value
+    // rides the explicit export helper (MK-13): a borrowed view struct of
+    // the same shape keeps the JSON field of the wrapper
+    #[derive(serde::Serialize)]
+    struct WrapperExport<'a> {
+        map: BTreeMap<&'a EncodedMultihash, multi_key::serde::ExportReadableSecret<'a>>,
+    }
+    let s = serde_json::to_string(&WrapperExport {
+        map: w1
+            .map
+            .iter()
+            .map(|(k, v)| (k, multi_key::serde::export_readable(v)))
+            .collect(),
+    })
+    .unwrap();
     let w3: Wrapper = serde_json::from_str(&s).unwrap();
     assert_eq!(w1, w3);
 }
@@ -230,6 +254,7 @@ fn test_key_split_share_payload_compact() {
 #[test]
 fn test_share_dual_attribute_compact() {
     use multi_key::keysplit::{self, DualPayload, set_share_dual, share_dual};
+    use subtle::ConstantTimeEq;
 
     let bytes =
         hex::decode("29a4592b7c28bfa6bd6a1d4ce1b2a4b0d1d1b8e9f0a1c2d3e4f5061728390ab1").unwrap();
@@ -248,9 +273,9 @@ fn test_share_dual_attribute_compact() {
         verifiers: Vec::new(),
     };
     set_share_dual(&mut share, &dual);
-    assert_eq!(
-        share_dual(&share).unwrap().as_ref(),
-        Some(&dual),
+    let got = share_dual(&share).unwrap().unwrap();
+    assert!(
+        bool::from(got.ct_eq(&dual)),
         "the attribute reads back from the key"
     );
 

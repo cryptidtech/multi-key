@@ -2,15 +2,30 @@
 use crate::{AttrId, Error, Multikey, error::CipherError, mk::Attributes};
 use multi_codec::Codec;
 use rand_core::CryptoRng;
+use std::fmt;
 use zeroize::Zeroizing;
 
 /// Builder for creating a Multikey intended for encryption/decryption of other
 /// Multikeys
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Builder {
     codec: Codec,
     key_length: Option<Zeroizing<Vec<u8>>>,
     nonce: Option<Zeroizing<Vec<u8>>>,
+}
+
+impl fmt::Debug for Builder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let nonce = match &self.nonce {
+            Some(v) => format!("[REDACTED {} bytes]", v.len()),
+            None => String::from("None"),
+        };
+        f.debug_struct("Builder")
+            .field("codec", &self.codec)
+            .field("key_length", &self.key_length.as_ref().map(|v| v.len()))
+            .field("nonce", &nonce)
+            .finish()
+    }
 }
 
 impl Builder {
@@ -96,7 +111,7 @@ mod tests {
             .unwrap();
         // create a kdf multikey
         let kdfmk = kdf::Builder::new(Codec::BcryptPbkdf)
-            .with_rounds(10)
+            .with_rounds(16)
             .with_salt(&salt)
             .try_build()
             .unwrap();
@@ -145,5 +160,25 @@ mod tests {
         assert_eq!(32, cattr.key_length().unwrap());
         let kattr = ViewBuilder::new(&mk).kdf_attr().build().unwrap();
         assert_eq!(Codec::BcryptPbkdf, kattr.kdf_codec().unwrap());
+    }
+
+    // ── MK-16: the cipher builder never prints its key material ──────────
+
+    /// the Debug of a cipher builder redacts the key length and the nonce
+    /// buffers: they print their presence and length, never their bytes
+    #[test]
+    fn test_cipher_builder_debug_redacts_the_nonce() {
+        let dbg = format!(
+            "{:?}",
+            Builder::new(Codec::Chacha20Poly1305).with_nonce(&[0x0au8; 12])
+        );
+        assert!(
+            dbg.contains("[REDACTED"),
+            "the cipher builder debug prints unredacted nonce bytes: {dbg}"
+        );
+        assert!(
+            !dbg.contains("[10, 10"),
+            "the cipher builder debug prints the nonce bytes: {dbg}"
+        );
     }
 }

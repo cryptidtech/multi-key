@@ -44,7 +44,7 @@
 //! use multi_util::serde::vbare::VbareValue;
 //!
 //! let nonce = Nonce::null();
-//! let sealed = nonce.seal();
+//! let sealed = nonce.seal().unwrap();
 //! // the schema version of two bytes, then the length-prefixed content
 //! assert_eq!(sealed[0..2], [0x01, 0x00]);
 //! let opened = Nonce::open(&sealed).unwrap();
@@ -56,6 +56,7 @@ use ::vbare::{Bytes, DecodeError, Wire};
 use anyhow::anyhow;
 use multi_codec::Codec;
 use multi_util::serde::vbare::VbareValue;
+use zeroize::Zeroizing;
 
 #[cfg(feature = "threshold")]
 use crate::keysplit::{DualPayload, Scheme, SharePayload};
@@ -468,6 +469,11 @@ pub(crate) mod domain_body {
         if limit == 0 {
             return Err(rejection("the share payload limit is zero"));
         }
+        if threshold > limit {
+            return Err(rejection(&format!(
+                "the share payload threshold {threshold} exceeds the limit {limit}"
+            )));
+        }
         Codec::try_from(body.codec)
             .map_err(|e| rejection(&format!("unknown key codec {:#x}: {e}", body.codec)))?;
         Ok(SharePayload {
@@ -557,9 +563,63 @@ fn rejection(message: &str) -> WireError {
 
 /// The sealed bytes of a [`Multikey`], exactly as the binary serde form
 /// writes them
+///
+/// The encoding carries the secret key bytes of the attributes, so the
+/// returned buffer wipes itself when the caller is done with it (MK-07).
 #[cfg(feature = "serde")]
-pub(crate) fn to_wire(value: &Multikey) -> Vec<u8> {
-    VbareValue::seal(value)
+pub(crate) fn to_wire(value: &Multikey) -> Result<Zeroizing<Vec<u8>>, WireError> {
+    seal_multikey(value)
+}
+
+/// The sealed bytes of a [`Multikey`], exactly as the binary serde form
+/// writes them
+///
+/// The sealed encoding carries the secret key bytes of the attributes, so
+/// the returned buffer wipes itself when the caller is done with it (MK-07,
+/// MK-16). This is the standalone form of [`VbareValue::seal`] the sealed
+/// multikey the crate hands out goes through.
+///
+/// # Errors
+///
+/// Returns the errors of [`VbareValue::seal`] for [`Multikey`]: none, the
+/// encoding of every field of the schema cannot fail at the newest schema
+/// version.
+pub fn seal_multikey(value: &Multikey) -> Result<Zeroizing<Vec<u8>>, WireError> {
+    VbareValue::seal(value).map(Zeroizing::new)
+}
+
+/// The sealed bytes of the payload of a key-split share, exactly as the
+/// binary serde form writes them
+///
+/// The sealed encoding carries the share value bytes, so the returned buffer
+/// wipes itself when the caller is done with it (MK-07, MK-16). This is the
+/// standalone form of [`VbareValue::seal`] for [`SharePayload`].
+///
+/// # Errors
+///
+/// Returns the errors of [`VbareValue::seal`] for [`SharePayload`]: none,
+/// the encoding of every field of the schema cannot fail at the newest
+/// schema version.
+#[cfg(feature = "threshold")]
+pub fn seal_share_payload(value: &SharePayload) -> Result<Zeroizing<Vec<u8>>, WireError> {
+    VbareValue::seal(value).map(Zeroizing::new)
+}
+
+/// The sealed bytes of the Feldman dual of a seed-based key-split share,
+/// exactly as the binary serde form writes them
+///
+/// The sealed encoding carries the scalar share value bytes, so the returned
+/// buffer wipes itself when the caller is done with it (MK-07, MK-16). This
+/// is the standalone form of [`VbareValue::seal`] for [`DualPayload`].
+///
+/// # Errors
+///
+/// Returns the errors of [`VbareValue::seal`] for [`DualPayload`]: none, the
+/// encoding of every field of the schema cannot fail at the newest schema
+/// version.
+#[cfg(feature = "threshold")]
+pub fn seal_dual_payload(value: &DualPayload) -> Result<Zeroizing<Vec<u8>>, WireError> {
+    VbareValue::seal(value).map(Zeroizing::new)
 }
 
 /// The [`Multikey`] of one sealed message, exactly as the binary serde form
@@ -576,7 +636,7 @@ pub(crate) fn from_wire(bytes: &[u8]) -> Result<Multikey, crate::Error> {
 /// The sealed bytes of a [`Nonce`], exactly as the binary serde form writes
 /// them
 #[cfg(feature = "serde")]
-pub(crate) fn to_wire_nonce(value: &Nonce) -> Vec<u8> {
+pub(crate) fn to_wire_nonce(value: &Nonce) -> Result<Vec<u8>, WireError> {
     VbareValue::seal(value)
 }
 
@@ -592,14 +652,14 @@ pub(crate) fn from_wire_nonce(bytes: &[u8]) -> Result<Nonce, crate::Error> {
 }
 
 impl VbareValue for Multikey {
-    fn seal(&self) -> Vec<u8> {
+    fn seal(&self) -> Result<Vec<u8>, WireError> {
         let value = wire_body::multikey(self);
         let mut sealed = Vec::with_capacity(MultikeyVersioned::sealed_len(&value));
         sealed.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
         // The encoding of every field of the schema cannot fail, so the
         // seal at the newest schema version cannot fail with it.
         <multikey_v1::MultikeyWire as Wire>::encode(&value, &mut sealed);
-        sealed
+        Ok(sealed)
     }
 
     /// Opens the sealed VBARE bytes of a `Multikey`
@@ -619,12 +679,12 @@ impl VbareValue for Multikey {
 }
 
 impl VbareValue for Nonce {
-    fn seal(&self) -> Vec<u8> {
+    fn seal(&self) -> Result<Vec<u8>, WireError> {
         let value = wire_body::nonce(self);
         let mut sealed = Vec::with_capacity(NonceVersioned::sealed_len(&value));
         sealed.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
         <nonce_v1::NonceWire as Wire>::encode(&value, &mut sealed);
-        sealed
+        Ok(sealed)
     }
 
     /// Opens the sealed VBARE bytes of a `Nonce`
@@ -644,12 +704,12 @@ impl VbareValue for Nonce {
 /// VBARE form
 #[cfg(feature = "threshold")]
 impl VbareValue for ThresholdParticipant {
-    fn seal(&self) -> Vec<u8> {
+    fn seal(&self) -> Result<Vec<u8>, WireError> {
         let value = wire_body::threshold_participant(self);
         let mut sealed = Vec::with_capacity(ThresholdParticipantVersioned::sealed_len(&value));
         sealed.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
         <threshold_participant_v1::ThresholdParticipantWire as Wire>::encode(&value, &mut sealed);
-        sealed
+        Ok(sealed)
     }
 
     /// Opens the sealed VBARE bytes of a threshold marker participant value
@@ -717,12 +777,12 @@ pub fn open_participants(
 /// for the gf256 scheme.
 #[cfg(feature = "threshold")]
 impl VbareValue for Scheme {
-    fn seal(&self) -> Vec<u8> {
+    fn seal(&self) -> Result<Vec<u8>, WireError> {
         let value = wire_body::scheme(*self);
         let mut sealed = Vec::with_capacity(SchemeVersioned::sealed_len(&value));
         sealed.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
         <keysplit_scheme_v1::SchemeWire as Wire>::encode(&value, &mut sealed);
-        sealed
+        Ok(sealed)
     }
 
     /// Opens the sealed VBARE bytes of a share scheme tag
@@ -740,12 +800,12 @@ impl VbareValue for Scheme {
 /// The sealed VBARE form of the Feldman dual of a seed-based key-split share
 #[cfg(feature = "threshold")]
 impl VbareValue for DualPayload {
-    fn seal(&self) -> Vec<u8> {
+    fn seal(&self) -> Result<Vec<u8>, WireError> {
         let value = wire_body::dual_payload(self);
         let mut sealed = Vec::with_capacity(DualPayloadVersioned::sealed_len(&value));
         sealed.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
         <keysplit_dual_payload_v1::DualPayloadWire as Wire>::encode(&value, &mut sealed);
-        sealed
+        Ok(sealed)
     }
 
     /// Opens the sealed VBARE bytes of a Feldman dual payload
@@ -763,12 +823,12 @@ impl VbareValue for DualPayload {
 /// The sealed VBARE form of the payload of a key-split share
 #[cfg(feature = "threshold")]
 impl VbareValue for SharePayload {
-    fn seal(&self) -> Vec<u8> {
+    fn seal(&self) -> Result<Vec<u8>, WireError> {
         let value = wire_body::share_payload(self);
         let mut sealed = Vec::with_capacity(SharePayloadVersioned::sealed_len(&value));
         sealed.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
         <keysplit_share_payload_v1::SharePayloadWire as Wire>::encode(&value, &mut sealed);
-        sealed
+        Ok(sealed)
     }
 
     /// Opens the sealed VBARE bytes of a key-split share payload
@@ -795,12 +855,12 @@ impl VbareValue for SharePayload {
 /// unpacked form inside every outer wire form.
 #[cfg(feature = "bls12-381")]
 impl VbareValue for ThresholdData {
-    fn seal(&self) -> Vec<u8> {
+    fn seal(&self) -> Result<Vec<u8>, WireError> {
         let value = wire_body::threshold_data(self);
         let mut sealed = Vec::with_capacity(ThresholdDataVersioned::sealed_len(&value));
         sealed.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
         <bls12_381_key_threshold_data_v1::ThresholdDataWire as Wire>::encode(&value, &mut sealed);
-        sealed
+        Ok(sealed)
     }
 
     /// Opens the sealed VBARE bytes of a threshold share collection
@@ -813,5 +873,63 @@ impl VbareValue for ThresholdData {
     fn open(bytes: &[u8]) -> Result<Self, WireError> {
         let body = ThresholdDataVersioned::decode(Bytes::copy_from_slice(bytes))?;
         domain_body::threshold_data(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The standalone seal helpers seal the same bytes as the trait seal
+    /// of each value: one helper per secret-bearing value, every returned
+    /// buffer wiped when the caller is done with it
+    #[cfg(feature = "threshold")]
+    #[test]
+    fn test_the_seal_helpers_seal_the_trait_form() {
+        let mk = Multikey {
+            codec: Codec::Ed25519Priv,
+            comment: String::new(),
+            attributes: crate::mk::Attributes::new(),
+        };
+        let sealed = seal_multikey(&mk).unwrap();
+        assert_eq!(
+            &sealed[..],
+            &seal_multikey(&mk).unwrap()[..],
+            "the multikey seal helper is deterministic"
+        );
+        assert_eq!(
+            &sealed[..],
+            &mk.seal().unwrap()[..],
+            "the multikey seal helper seals the trait form"
+        );
+
+        let payload = SharePayload {
+            codec: u64::from(Codec::Ed25519Priv),
+            threshold: 2,
+            limit: 3,
+            scheme: Scheme::Feldman,
+            identifier: vec![0x01; 32],
+            value: Zeroizing::new(vec![0x02; 32]),
+            verifiers: Some(vec![vec![0x03; 33]]),
+            dual: None,
+        };
+        let sealed_share = seal_share_payload(&payload).unwrap();
+        assert_eq!(
+            &sealed_share[..],
+            &payload.seal().unwrap()[..],
+            "the share payload helper seals the trait form"
+        );
+
+        let dual = DualPayload {
+            identifier: vec![0x04; 32],
+            value: Zeroizing::new(vec![0x05; 32]),
+            verifiers: vec![vec![0x06; 33]],
+        };
+        let sealed_dual = seal_dual_payload(&dual).unwrap();
+        assert_eq!(
+            &sealed_dual[..],
+            &dual.seal().unwrap()[..],
+            "the dual payload helper seals the trait form"
+        );
     }
 }

@@ -391,12 +391,14 @@ impl<'a> ConvView for View<'a> {
 
         match self.mk.codec {
             Codec::Bls12381G1Priv => {
-                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes.as_slice()[..SECRET_KEY_BYTES]
+                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes
+                    .as_slice()
                     .try_into()
                     .map_err(|_| {
-                        ConversionsError::SecretKeyFailure(
-                            "failed to get secret key bytes".to_string(),
-                        )
+                        ConversionsError::SecretKeyFailure(format!(
+                            "short or overlong BLS12-381 secret key: expected {SECRET_KEY_BYTES} bytes, got {}",
+                            secret_bytes.len()
+                        ))
                     })?;
                 let secret_key: SecretKey<Bls12381G1Impl> = {
                     let sk = Option::from(SecretKey::from_be_bytes(&bytes));
@@ -436,12 +438,14 @@ impl<'a> ConvView for View<'a> {
                     .try_build()
             }
             Codec::Bls12381G2Priv => {
-                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes.as_slice()[..SECRET_KEY_BYTES]
+                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes
+                    .as_slice()
                     .try_into()
                     .map_err(|_| {
-                        ConversionsError::SecretKeyFailure(
-                            "failed to get secret key bytes".to_string(),
-                        )
+                        ConversionsError::SecretKeyFailure(format!(
+                            "short or overlong BLS12-381 secret key: expected {SECRET_KEY_BYTES} bytes, got {}",
+                            secret_bytes.len()
+                        ))
                     })?;
                 let secret_key: SecretKey<Bls12381G2Impl> = {
                     let sk = Option::from(SecretKey::from_be_bytes(&bytes));
@@ -702,12 +706,14 @@ impl<'a> SignView for View<'a> {
 
         match self.mk.codec {
             Codec::Bls12381G1Priv => {
-                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes.as_slice()[..SECRET_KEY_BYTES]
+                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes
+                    .as_slice()
                     .try_into()
                     .map_err(|_| {
-                        ConversionsError::SecretKeyFailure(
-                            "failed to get secret key bytes".to_string(),
-                        )
+                        ConversionsError::SecretKeyFailure(format!(
+                            "short or overlong BLS12-381 secret key: expected {SECRET_KEY_BYTES} bytes, got {}",
+                            secret_bytes.len()
+                        ))
                     })?;
                 let secret_key: SecretKey<Bls12381G1Impl> = {
                     let sk = Option::from(SecretKey::from_be_bytes(&bytes));
@@ -756,12 +762,14 @@ impl<'a> SignView for View<'a> {
                 Ok(ms.try_build()?)
             }
             Codec::Bls12381G2Priv => {
-                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes.as_slice()[..SECRET_KEY_BYTES]
+                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes
+                    .as_slice()
                     .try_into()
                     .map_err(|_| {
-                        ConversionsError::SecretKeyFailure(
-                            "failed to get secret key bytes".to_string(),
-                        )
+                        ConversionsError::SecretKeyFailure(format!(
+                            "short or overlong BLS12-381 secret key: expected {SECRET_KEY_BYTES} bytes, got {}",
+                            secret_bytes.len()
+                        ))
                     })?;
                 let secret_key: SecretKey<Bls12381G2Impl> = {
                     let sk = Option::from(SecretKey::from_be_bytes(&bytes));
@@ -834,12 +842,14 @@ impl<'a> ThresholdView for View<'a> {
 
         match self.mk.codec {
             Codec::Bls12381G1Priv => {
-                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes.as_slice()[..SECRET_KEY_BYTES]
+                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes
+                    .as_slice()
                     .try_into()
                     .map_err(|_| {
-                        ConversionsError::SecretKeyFailure(
-                            "failed to get secret key bytes".to_string(),
-                        )
+                        ConversionsError::SecretKeyFailure(format!(
+                            "short or overlong BLS12-381 secret key: expected {SECRET_KEY_BYTES} bytes, got {}",
+                            secret_bytes.len()
+                        ))
                     })?;
                 let secret_key: SecretKey<Bls12381G1Impl> = {
                     let sk = Option::from(SecretKey::from_be_bytes(&bytes));
@@ -874,12 +884,14 @@ impl<'a> ThresholdView for View<'a> {
                 Ok(shares)
             }
             Codec::Bls12381G2Priv => {
-                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes.as_slice()[..SECRET_KEY_BYTES]
+                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes
+                    .as_slice()
                     .try_into()
                     .map_err(|_| {
-                        ConversionsError::SecretKeyFailure(
-                            "failed to get secret key bytes".to_string(),
-                        )
+                        ConversionsError::SecretKeyFailure(format!(
+                            "short or overlong BLS12-381 secret key: expected {SECRET_KEY_BYTES} bytes, got {}",
+                            secret_bytes.len()
+                        ))
                     })?;
                 let secret_key: SecretKey<Bls12381G2Impl> = {
                     let sk = Option::from(SecretKey::from_be_bytes(&bytes));
@@ -1220,7 +1232,14 @@ impl<'a> VerifyView for View<'a> {
                 let sig = sv.sig_bytes().map_err(|_| VerifyError::MissingSignature)?;
 
                 let group_encoding: G1Projective = {
-                    let bytes: [u8; G1_PUBLIC_KEY_BYTES] = sig.as_slice()[..G1_PUBLIC_KEY_BYTES]
+                    let bytes: [u8; G1_PUBLIC_KEY_BYTES] = sig
+                        .get(..G1_PUBLIC_KEY_BYTES)
+                        .ok_or_else(|| {
+                            VerifyError::BadSignature(format!(
+                                "short BLS12-381 G1 signature payload: expected at least {G1_PUBLIC_KEY_BYTES} bytes, got {}",
+                                sig.len()
+                            ))
+                        })?
                         .try_into()
                         .map_err(|e: TryFromSliceError| VerifyError::BadSignature(e.to_string()))?;
                     let res = Option::from(G1Projective::from_compressed(&bytes));
@@ -1324,7 +1343,14 @@ impl<'a> VerifyView for View<'a> {
                 let sig = sv.sig_bytes().map_err(|_| VerifyError::MissingSignature)?;
 
                 let group_encoding: G2Projective = {
-                    let bytes: [u8; G2_PUBLIC_KEY_BYTES] = sig.as_slice()[..G2_PUBLIC_KEY_BYTES]
+                    let bytes: [u8; G2_PUBLIC_KEY_BYTES] = sig
+                        .get(..G2_PUBLIC_KEY_BYTES)
+                        .ok_or_else(|| {
+                            VerifyError::BadSignature(format!(
+                                "short BLS12-381 G2 signature payload: expected at least {G2_PUBLIC_KEY_BYTES} bytes, got {}",
+                                sig.len()
+                            ))
+                        })?
                         .try_into()
                         .map_err(|e: TryFromSliceError| VerifyError::BadSignature(e.to_string()))?;
                     let res = Option::from(G2Projective::from_compressed(&bytes));
@@ -1523,9 +1549,8 @@ impl<'a> OpenView for View<'a> {
 
         match self.mk.codec {
             Codec::Bls12381G1Priv => {
-                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes.as_slice()[..SECRET_KEY_BYTES]
-                    .try_into()
-                    .map_err(|_| {
+                let bytes: [u8; SECRET_KEY_BYTES] =
+                    secret_bytes.as_slice().try_into().map_err(|_| {
                         SealError::DecapsulationFailed("invalid BLS G1 secret key length".into())
                     })?;
                 let secret_key: SecretKey<Bls12381G1Impl> =
@@ -1547,9 +1572,8 @@ impl<'a> OpenView for View<'a> {
                     })
             }
             Codec::Bls12381G2Priv => {
-                let bytes: [u8; SECRET_KEY_BYTES] = secret_bytes.as_slice()[..SECRET_KEY_BYTES]
-                    .try_into()
-                    .map_err(|_| {
+                let bytes: [u8; SECRET_KEY_BYTES] =
+                    secret_bytes.as_slice().try_into().map_err(|_| {
                         SealError::DecapsulationFailed("invalid BLS G2 secret key length".into())
                     })?;
                 let secret_key: SecretKey<Bls12381G2Impl> =

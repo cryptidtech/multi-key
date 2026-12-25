@@ -768,8 +768,15 @@ pub fn signature_codec(mk: &Multikey) -> Result<Codec, Error> {
 impl<'a> TryFrom<&'a [u8]> for Multikey {
     type Error = Error;
 
+    /// Decode exactly one whole Multikey from `s`: trailing bytes after
+    /// the wire body reject with [`Error::TrailingBytes`] instead of
+    /// staying unread. The stream form [`Multikey::try_decode_from`]
+    /// keeps its tail handback for framed multi-value reads.
     fn try_from(s: &'a [u8]) -> Result<Self, Self::Error> {
-        let (mk, _) = Self::try_decode_from(s)?;
+        let (mk, rest) = Self::try_decode_from(s)?;
+        if !rest.is_empty() {
+            return Err(Error::TrailingBytes(rest.len()));
+        }
         Ok(mk)
     }
 }
@@ -1203,8 +1210,8 @@ impl Builder {
                 | Codec::LamportBlake3512Priv
                 | Codec::LamportShake128Priv
                 | Codec::LamportShake256Priv,
-                _,
-            ) => lamport::generate_private_key(codec)?.to_vec(),
+                rng,
+            ) => lamport::generate_private_key(codec, rng)?.to_vec(),
             #[cfg(feature = "lamport")]
             (
                 Codec::LamportMerkleSha3256Priv
@@ -1219,13 +1226,13 @@ impl Builder {
                 | Codec::LamportMerkleBlake3512Priv
                 | Codec::LamportMerkleShake128Priv
                 | Codec::LamportMerkleShake256Priv,
-                _,
-            ) => lamport_merkle::generate_private_key_with_depth(codec, 1, &mut rand::rng())?
-                .to_vec(),
+                rng,
+            ) => lamport_merkle::generate_private_key_with_depth(codec, 1, rng)?.to_vec(),
             #[cfg(feature = "xmss")]
-            (Codec::XmssSha210256Priv | Codec::XmssSha216256Priv | Codec::XmssSha220256Priv, _) => {
-                xmss::generate_private_key(codec)?.to_vec()
-            }
+            (
+                Codec::XmssSha210256Priv | Codec::XmssSha216256Priv | Codec::XmssSha220256Priv,
+                rng,
+            ) => xmss::generate_private_key(codec, rng)?.to_vec(),
             // `Err(..)?` rather than `return Err(..)`: when no key feature is
             // enabled this is the only arm, and a diverging `return` would
             // make everything after the match unreachable
@@ -2550,11 +2557,14 @@ impl Builder {
 
     /// build a base encoded multikey
     pub fn try_build_encoded(self) -> Result<EncodedMultikey, Error> {
-        Ok(BaseEncoded::new(
+        let encoded = BaseEncoded::new(
             self.base_encoding
                 .unwrap_or_else(Multikey::preferred_encoding),
             self.try_build()?,
-        ))
+        )
+        .map_err(multi_util::Error::from)
+        .map_err(Error::from)?;
+        Ok(encoded)
     }
 
     /// build a key using key bytes
@@ -2598,11 +2608,15 @@ mod tests {
             .unwrap();
         let mut want: Vec<u8> = crate::payload::codec_body(SIGIL);
         want.extend(crate::payload::codec_body(mk.codec));
-        want.extend(Vec::<u8>::from(Varbytes::new(comment.into_bytes())));
+        want.extend(Vec::<u8>::from(
+            Varbytes::try_new(comment.into_bytes()).expect("the comment is within the default cap"),
+        ));
         want.extend(Vec::<u8>::from(Varuint(mk.attributes.len())));
         for (id, attr) in &mk.attributes {
             want.extend(Vec::<u8>::from(*id));
-            want.extend(Vec::<u8>::from(Varbytes::new(attr.to_vec())));
+            want.extend(Vec::<u8>::from(
+                Varbytes::try_new(attr.to_vec()).expect("the attribute is within the default cap"),
+            ));
         }
         assert_eq!(Vec::<u8>::from(&mk), want);
         assert_eq!(Multikey::try_from(want.as_slice()).unwrap(), mk);
@@ -2638,7 +2652,11 @@ mod tests {
             let (vpk, epk) = {
                 let conv = ViewBuilder::new(&mk).conv().build().unwrap();
                 let pk = conv.to_public_key().unwrap();
-                (Vec::<u8>::from(&pk), EncodedMultikey::from(pk))
+                (
+                    Vec::<u8>::from(&pk),
+                    EncodedMultikey::new(Base::Base16Lower, pk)
+                        .expect("Base16Lower is representable"),
+                )
             };
             println!("encoded pubkey: {}: {}", codec, epk);
             println!("encoded pubkey v: {}: {}", codec, hex::encode(vpk));
@@ -2647,7 +2665,11 @@ mod tests {
                 codec,
                 hex::encode(Vec::<u8>::from(&mk))
             );
-            println!("encoded privkey: {}: {}", codec, EncodedMultikey::from(mk));
+            println!(
+                "encoded privkey: {}: {}",
+                codec,
+                EncodedMultikey::new(Base::Base16Lower, mk).expect("Base16Lower is representable")
+            );
         }
     }
 
@@ -2686,14 +2708,16 @@ mod tests {
             assert!(kd.key_bytes().is_ok());
             assert!(kd.secret_bytes().is_ok());
             let conv = ViewBuilder::new(&mk).conv().build().unwrap();
-            let pk = EncodedMultikey::new(Base::Base16Lower, conv.to_public_key().unwrap());
+            let pk = EncodedMultikey::new(Base::Base16Lower, conv.to_public_key().unwrap())
+                .expect("Base16Lower is representable");
             println!("{} pubkey: {}", codec, pk);
 
             let msg = b"for great justice, move every zig!";
 
             let signmk = ViewBuilder::new(&mk).sign().build().unwrap();
             let signature = signmk.sign(msg, false, None).unwrap();
-            let sig = EncodedMultisig::new(Base::Base16Lower, signature.clone());
+            let sig = EncodedMultisig::new(Base::Base16Lower, signature.clone())
+                .expect("Base16Lower is representable");
             println!("signature: {}", sig);
 
             let verifymk = ViewBuilder::new(&mk).verify().build().unwrap();
@@ -2748,7 +2772,11 @@ mod tests {
             let (vpk, epk) = {
                 let conv = ViewBuilder::new(&mk).conv().build().unwrap();
                 let pk = conv.to_public_key().unwrap();
-                (Vec::<u8>::from(&pk), EncodedMultikey::from(pk))
+                (
+                    Vec::<u8>::from(&pk),
+                    EncodedMultikey::new(Base::Base16Lower, pk)
+                        .expect("Base16Lower is representable"),
+                )
             };
             println!("encoded pubkey: {}: {}", codec, epk);
             println!("encoded pubkey v: {}: {}", codec, hex::encode(vpk));
@@ -2757,7 +2785,11 @@ mod tests {
                 codec,
                 hex::encode(Vec::<u8>::from(&mk))
             );
-            println!("encoded privkey: {}: {}", codec, EncodedMultikey::from(mk));
+            println!(
+                "encoded privkey: {}: {}",
+                codec,
+                EncodedMultikey::new(Base::Base16Lower, mk).expect("Base16Lower is representable")
+            );
         }
     }
 
@@ -2802,14 +2834,16 @@ mod tests {
                     assert!(kd.key_bytes().is_ok());
                     assert!(kd.secret_bytes().is_ok());
                     let conv = ViewBuilder::new(&mk).conv().build().unwrap();
-                    let pk = EncodedMultikey::new(Base::Base16Lower, conv.to_public_key().unwrap());
+                    let pk = EncodedMultikey::new(Base::Base16Lower, conv.to_public_key().unwrap())
+                        .expect("Base16Lower is representable");
                     println!("{} pubkey: {}", codec, pk);
 
                     let msg = b"for great justice, move every zig!";
 
                     let signmk = ViewBuilder::new(&mk).sign().build().unwrap();
                     let signature = signmk.sign(msg, false, None).unwrap();
-                    let sig = EncodedMultisig::new(Base::Base16Lower, signature.clone());
+                    let sig = EncodedMultisig::new(Base::Base16Lower, signature.clone())
+                        .expect("Base16Lower is representable");
                     println!("signature: {}", sig);
 
                     let verifymk = ViewBuilder::new(&mk).verify().build().unwrap();
@@ -2879,7 +2913,11 @@ mod tests {
             let (vpk, epk) = {
                 let conv = ViewBuilder::new(&mk).conv().build().unwrap();
                 let pk = conv.to_public_key().unwrap();
-                (Vec::<u8>::from(&pk), EncodedMultikey::from(pk))
+                (
+                    Vec::<u8>::from(&pk),
+                    EncodedMultikey::new(Base::Base16Lower, pk)
+                        .expect("Base16Lower is representable"),
+                )
             };
             println!("encoded pubkey: {}: {}", codec, epk);
             println!("encoded pubkey v: {}: {}", codec, hex::encode(vpk));
@@ -2888,7 +2926,11 @@ mod tests {
                 codec,
                 hex::encode(Vec::<u8>::from(&mk))
             );
-            println!("encoded privkey: {}: {}", codec, EncodedMultikey::from(mk));
+            println!(
+                "encoded privkey: {}: {}",
+                codec,
+                EncodedMultikey::new(Base::Base16Lower, mk).expect("Base16Lower is representable")
+            );
         }
     }
 
@@ -2932,14 +2974,16 @@ mod tests {
                     assert!(kd.key_bytes().is_ok());
                     assert!(kd.secret_bytes().is_ok());
                     let conv = ViewBuilder::new(&mk).conv().build().unwrap();
-                    let pk = EncodedMultikey::new(Base::Base16Lower, conv.to_public_key().unwrap());
+                    let pk = EncodedMultikey::new(Base::Base16Lower, conv.to_public_key().unwrap())
+                        .expect("Base16Lower is representable");
                     println!("{} pubkey: {}", codec, pk);
 
                     let msg = b"for great justice, move every zig!";
 
                     let signmk = ViewBuilder::new(&mk).sign().build().unwrap();
                     let signature = signmk.sign(msg, false, None).unwrap();
-                    let sig = EncodedMultisig::new(Base::Base16Lower, signature.clone());
+                    let sig = EncodedMultisig::new(Base::Base16Lower, signature.clone())
+                        .expect("Base16Lower is representable");
                     println!("signature: {}", sig);
 
                     let verifymk = ViewBuilder::new(&mk).verify().build().unwrap();
@@ -3019,7 +3063,8 @@ mod tests {
 
         let signmk = ViewBuilder::new(&shares[0]).sign().build().unwrap();
         let signature = signmk.sign(&msg, false, Some(2_u8)).unwrap();
-        let ms: EncodedMultisig = BaseEncoded::new(Base::Base32Z, signature);
+        let ms: EncodedMultisig =
+            BaseEncoded::new(Base::Base32Z, signature).expect("Base32Z is representable");
         let s = ms.to_string();
         println!("Bls Sig Share: {}", s);
 
@@ -3235,7 +3280,8 @@ mod tests {
         bad.extend(sigil_bytes); // sigil
         let codec_bytes: Vec<u8> = crate::payload::codec_body(Codec::Ed25519Priv);
         bad.extend(codec_bytes); // codec
-        let msg = Varbytes::new(Vec::new());
+        let msg =
+            Varbytes::try_new(Vec::new()).expect("the empty vector is within the default cap");
         bad.extend(msg.encode_into()); // empty comment
         bad.extend(Varuint(MAX_ATTRIBUTES + 1).encode_into()); // too many attrs
 
@@ -3297,7 +3343,7 @@ mod tests {
                 let mk2 = {
                     let kdfmk = kdf::Builder::new(Codec::BcryptPbkdf)
                         .with_random_salt(kdf::SALT_LENGTH, &mut rng)
-                        .with_rounds(10)
+                        .with_rounds(16)
                         .try_build()
                         .unwrap();
                     let ciphermk = cipher::Builder::new(Codec::Chacha20Poly1305)
@@ -3377,7 +3423,11 @@ mod tests {
                 let (vpk, epk) = {
                     let conv = ViewBuilder::new(&mk).conv().build().unwrap();
                     let pk = conv.to_public_key().unwrap();
-                    (Vec::<u8>::from(&pk), EncodedMultikey::from(pk))
+                    (
+                        Vec::<u8>::from(&pk),
+                        EncodedMultikey::new(Base::Base16Lower, pk)
+                            .expect("Base16Lower is representable"),
+                    )
                 };
                 println!("encoded pubkey: {}: {}", codec, epk);
                 println!("encoded pubkey v: {}: {}", codec, hex::encode(vpk));
@@ -3386,7 +3436,12 @@ mod tests {
                     codec,
                     hex::encode(Vec::<u8>::from(&mk))
                 );
-                println!("encoded privkey: {}: {}", codec, EncodedMultikey::from(mk));
+                println!(
+                    "encoded privkey: {}: {}",
+                    codec,
+                    EncodedMultikey::new(Base::Base16Lower, mk)
+                        .expect("Base16Lower is representable")
+                );
             }
         }
         #[test]
@@ -3487,7 +3542,8 @@ mod tests {
                 assert!(kd.key_bytes().is_ok());
                 assert!(kd.secret_bytes().is_ok());
                 let conv = ViewBuilder::new(&mk).conv().build().unwrap();
-                let pk = EncodedMultikey::new(Base::Base16Lower, conv.to_public_key().unwrap());
+                let pk = EncodedMultikey::new(Base::Base16Lower, conv.to_public_key().unwrap())
+                    .expect("Base16Lower is representable");
                 println!("{} pubkey: {}", codec, pk);
 
                 let msg = b"for great justice, move every zig!";
@@ -3499,7 +3555,8 @@ mod tests {
                 } else {
                     signmk.sign(msg, false, None).unwrap()
                 };
-                let sig = EncodedMultisig::new(Base::Base16Lower, signature.clone());
+                let sig = EncodedMultisig::new(Base::Base16Lower, signature.clone())
+                    .expect("Base16Lower is representable");
                 println!("signature: {}", sig);
 
                 let verifymk = ViewBuilder::new(&mk).verify().build().unwrap();
@@ -3645,6 +3702,43 @@ mod tests {
             .unwrap();
     }
 
+    /// MK-08: the whole-value decode rejects trailing bytes after the
+    /// first Multikey wire body instead of silently dropping them; the
+    /// stream decoder keeps handing back the unread tail.
+    #[test]
+    fn test_try_from_rejects_trailing_bytes() {
+        // the raw-material builder stays key-codec agnostic: it validates no
+        // length and needs no keygen feature, so the whole-value decode
+        // contract is testable in every feature set
+        let mk = Builder::new(Codec::Ed25519Priv)
+            .with_key_bytes(&[7u8; 32])
+            .try_build()
+            .unwrap();
+        let wire = Vec::<u8>::from(&mk);
+
+        // the whole body decodes to the same value
+        assert_eq!(Multikey::try_from(wire.as_slice()).unwrap(), mk);
+
+        // a byte of trailing tampering rejects
+        let mut tampered = wire.clone();
+        tampered.push(0xab);
+        let err = Multikey::try_from(tampered.as_slice()).unwrap_err();
+        assert!(
+            matches!(err, Error::TrailingBytes(1)),
+            "one trailing byte must reject as TrailingBytes, got {err:?}"
+        );
+
+        // the stream decoder keeps its tail handback contract
+        let (_, rest) = Multikey::try_decode_from(tampered.as_slice()).unwrap();
+        assert_eq!(rest, [0xabu8].as_slice());
+        let (_, tail) = Multikey::try_decode_from(wire.as_slice()).unwrap();
+        assert_eq!(
+            tail,
+            Vec::<u8>::new(),
+            "the canonical wire must decode with no tail handback"
+        );
+    }
+
     /// the multikey wire bytes of a plain fixture key: the canonical encoding
     /// of a key with the hardcoded key material in one `KeyData` attribute and
     /// no comment, for tests that decode a key instead of generating one
@@ -3717,9 +3811,33 @@ mod tests {
     fn test_signature_codec_maps_signing_codecs() {
         let mut rng = rand::rng();
 
-        // classical schemes and RSA key generation
+        // classical schemes and RSA key generation. The list rows gate on the
+        // `pqc` profile only, while every row mints only under its own
+        // key-generation feature in new_from_random_bytes, so the loop skips
+        // the rows whose feature this build lacks: a feature-poor build
+        // (std,serde,multiformats,chacha20) would otherwise mint
+        // Codec::Ed25519Priv with `curve25519` off and panic on the unwrap.
         #[cfg(not(feature = "pqc"))]
         for codec in KEY_CODECS.iter().copied().chain(RSA_KEY_CODECS) {
+            // each arm gates its codec by its own minting feature, which
+            // matches! cannot express per arm (a single matches! would drop
+            // the feature conditions), so the match-shaped lint is silenced
+            #[allow(clippy::match_like_matches_macro)]
+            let mints = match codec {
+                Codec::Ed25519Priv => cfg!(feature = "curve25519"),
+                Codec::Secp256K1Priv => cfg!(feature = "secp256k1"),
+                Codec::Bls12381G1Priv | Codec::Bls12381G2Priv => cfg!(feature = "bls12-381"),
+                Codec::P256Priv => cfg!(feature = "p256"),
+                Codec::P384Priv => cfg!(feature = "p384"),
+                Codec::P521Priv => cfg!(feature = "p521"),
+                Codec::Rsa2048Priv | Codec::Rsa3072Priv | Codec::Rsa4096Priv => {
+                    cfg!(feature = "rsa")
+                }
+                _ => false,
+            };
+            if !mints {
+                continue;
+            }
             let mk = Builder::new_from_random_bytes(codec, &mut rng)
                 .unwrap()
                 .try_build()

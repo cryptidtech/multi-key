@@ -1,0 +1,113 @@
+name: Fuzz
+
+# XC-06: the fuzz targets run on a weekly schedule and on demand. The
+# short `-max_total_time=60` smoke keeps each target inside the CI
+# budget; the local workflows use their own long durations.
+on:
+  schedule:
+    # Every Monday at 10:00 UTC, after the audit workflow.
+    - cron: "0 10 * * 1"
+  workflow_dispatch:
+
+# XC-02: least privilege.
+permissions:
+  contents: read
+
+# XC-01: every job below runs on a self-hosted runner, so every job
+# carries the fork-PR guard.
+jobs:
+  fuzz:
+    name: Fuzz smoke (${{ matrix.target }})
+    # The fuzz targets link libFuzzer's C++ runtime and the fuzz-crate
+    # clippy lint compiles it too, but the self-hosted linux runner
+    # ships no C++ toolchain (no c++/g++/clang++ and no sudo), so the
+    # matrix runs on the macOS runner, whose CommandLineTools provide
+    # clang++ for the runner's native target.
+    runs-on: [self-hosted, macos, arm64]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [multikey_decode]
+
+    steps:
+      # actions/checkout v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      # dtolnay/rust-toolchain nightly
+      - name: Install Rust Toolchain (nightly)
+        uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394
+
+      - name: Install cargo-fuzz
+        run: |
+          command -v cargo-fuzz >/dev/null 2>&1 || cargo install cargo-fuzz --locked
+
+      # XC-06: the fuzz targets are linted so that bit rot on the targets
+      # shows up on the schedule, not only during a local fuzz session.
+      - name: Lint fuzz targets
+        run: |
+          unset RUSTC_WRAPPER
+          CXX_BIN=""
+          for c in c++ g++ clang++; do
+            p=$(command -v "$c" 2>/dev/null || true)
+            if [ -n "$p" ]; then CXX_BIN="$p"; break; fi
+          done
+          if [ -z "$CXX_BIN" ]; then
+            for c in gcc cc; do
+              p=$(command -v "$c" 2>/dev/null || true)
+              if [ -n "$p" ] && printf '#include <string>\nint main(){}\n' | "$p" -x c++ - -o /dev/null 2>/dev/null; then
+                CXX_BIN="$p"; break
+              fi
+            done
+          fi
+          if [ -z "$CXX_BIN" ]; then
+            if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+              sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends g++
+            elif [ "$(id -u)" = "0" ]; then
+              apt-get update -qq && apt-get install -y --no-install-recommends g++
+            fi
+            for c in g++ c++; do
+              p=$(command -v "$c" 2>/dev/null || true)
+              if [ -n "$p" ]; then CXX_BIN="$p"; break; fi
+            done
+          fi
+          echo "C++ compiler for the libFuzzer runtime: ${CXX_BIN:-<none found, the build below fails>}"
+          [ -n "$CXX_BIN" ] && export CXX="$CXX_BIN"
+          cargo +nightly clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+
+      # XC-06: the smoke run of each target keeps one crash-free corpus
+      # in CI, and `libfuzzer-sys` stays in the approved scope of the
+      # fuzz crates only.
+      - name: Fuzz smoke (60s)
+        run: |
+          unset RUSTC_WRAPPER
+          CXX_BIN=""
+          for c in c++ g++ clang++; do
+            p=$(command -v "$c" 2>/dev/null || true)
+            if [ -n "$p" ]; then CXX_BIN="$p"; break; fi
+          done
+          if [ -z "$CXX_BIN" ]; then
+            for c in gcc cc; do
+              p=$(command -v "$c" 2>/dev/null || true)
+              if [ -n "$p" ] && printf '#include <string>\nint main(){}\n' | "$p" -x c++ - -o /dev/null 2>/dev/null; then
+                CXX_BIN="$p"; break
+              fi
+            done
+          fi
+          if [ -z "$CXX_BIN" ]; then
+            if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+              sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends g++
+            elif [ "$(id -u)" = "0" ]; then
+              apt-get update -qq && apt-get install -y --no-install-recommends g++
+            fi
+            for c in g++ c++; do
+              p=$(command -v "$c" 2>/dev/null || true)
+              if [ -n "$p" ]; then CXX_BIN="$p"; break; fi
+            done
+          fi
+          echo "C++ compiler for the libFuzzer runtime: ${CXX_BIN:-<none found, the build below fails>}"
+          [ -n "$CXX_BIN" ] && export CXX="$CXX_BIN"
+          cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=60
+
+      # The corpus and the artifacts stay on the runner: no file of this
+      # job is an input of any other job.

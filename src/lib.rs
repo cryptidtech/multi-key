@@ -100,11 +100,13 @@
 //!
 //! - **`serde`** (default): Enables serde serialization
 //! - **`wasm`**: Enables WebAssembly support with getrandom/js
-//! - **`legacy_chacha20_fallback`** (default off): Enables the legacy bare-ChaCha20
-//!   fallback on ChaCha20Poly1305 decryption failure for keys encrypted before
-//!   AEAD was added. Disabled by default — AEAD failure is a hard error so
-//!   unauthenticated ciphertext is never returned as if it were valid. Enable
-//!   only to migrate pre-AEAD keystores; a warning is emitted on every fallback.
+//! - **`legacy_chacha20_fallback`** (default off): An inert alias of
+//!   `chacha20`, kept so shared CI commands and downstream feature lists
+//!   that name it keep resolving. The legacy bare-ChaCha20 fallback it
+//!   once enabled was removed (audit finding MK-12, the unauthenticated
+//!   decrypt path): AEAD authentication failure is always a hard error,
+//!   and unauthenticated ciphertext is never returned as if it were
+//!   valid.
 //! - **`deprecated`** (default off): Enables the deprecated Classic McEliece
 //!   support (see the Deprecations section below).
 //!

@@ -159,10 +159,13 @@ impl Builder {
 
     /// build a base encoded vlad
     pub fn try_build_encoded(&self) -> Result<EncodedNonce, Error> {
-        Ok(EncodedNonce::new(
+        let encoded = EncodedNonce::new(
             self.base_encoding.unwrap_or_else(Nonce::preferred_encoding),
             self.try_build()?,
-        ))
+        )
+        .map_err(multi_util::Error::from)
+        .map_err(Error::from)?;
+        Ok(encoded)
     }
 
     /// build the vlad
@@ -184,7 +187,9 @@ mod tests {
             nonce: vec![9u8; 200],
         };
         let mut want: Vec<u8> = crate::payload::codec_body(SIGIL);
-        want.extend(Vec::<u8>::from(Varbytes::new(n.nonce.clone())));
+        want.extend(Vec::<u8>::from(
+            Varbytes::try_new(n.nonce.clone()).expect("the nonce is within the default cap"),
+        ));
         assert_eq!(Vec::<u8>::from(&n), want);
     }
     #[cfg(all(feature = "curve25519", not(feature = "pqc")))]

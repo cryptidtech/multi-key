@@ -7,6 +7,10 @@ on:
     branches: ["master"]
   workflow_dispatch:
 
+# XC-02: least privilege.
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   # The serde traits take exactly one wire form, so the crate cannot build
@@ -18,18 +22,24 @@ env:
   MULTIFORMATS: --features bcrypt,bls12-381,chacha20,curve25519,fn-dsa,frodokem,lamport,mayo,ml-dsa,ml-kem,p256,p384,p521,rsa,secp256k1,slh-dsa,sntrup,threshold,xmss,deprecated,legacy_chacha20_fallback,wasm
   VBARE: --no-default-features --features std,serde,vbare,bcrypt,bls12-381,chacha20,curve25519,fn-dsa,frodokem,lamport,mayo,ml-dsa,ml-kem,p256,p384,p521,rsa,secp256k1,slh-dsa,sntrup,threshold,xmss,deprecated,legacy_chacha20_fallback,wasm
   BOTH_FORMS: --no-default-features --features std,multiformats,vbare,bcrypt,bls12-381,chacha20,curve25519,fn-dsa,frodokem,lamport,mayo,ml-dsa,ml-kem,p256,p384,p521,rsa,secp256k1,slh-dsa,sntrup,threshold,xmss,deprecated,legacy_chacha20_fallback,wasm
+  # NEW (the MK-12 acceptance set) carries neither the `legacy_chacha20_fallback`
+  # alias nor any fallback capability: the no-wasm no-pq core build.
+  NEW: --no-default-features --features std,serde,multiformats,chacha20
   PQC: --features bcrypt,bls12-381,chacha20,curve25519,fn-dsa,frodokem,lamport,mayo,ml-dsa,ml-kem,p256,p384,p521,pqc,rsa,secp256k1,slh-dsa,sntrup,threshold,xmss,deprecated,legacy_chacha20_fallback,wasm
 
 jobs:
   msrv:
     name: Verify MSRV (1.99.1)
     runs-on: [self-hosted, linux, x64]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
 
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Install Rust Toolchain (1.99.1)
-        uses: dtolnay/rust-toolchain@1.99.1
+        # dtolnay/rust-toolchain 1.99.1
+        uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c
 
       - name: Check
         run: |
@@ -48,13 +58,16 @@ jobs:
             rust: stable
             run-tests: true
     runs-on: [self-hosted, linux, x64]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
 
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Install Rust Toolchain
         if: matrix.run-tests
-        uses: dtolnay/rust-toolchain@stable
+        # dtolnay/rust-toolchain stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
           components: rustfmt, clippy
 
@@ -68,6 +81,7 @@ jobs:
           cargo +${{ matrix.rust }} clippy --all-targets $MULTIFORMATS --target ${{ matrix.target }} -- -D warnings
           cargo +${{ matrix.rust }} clippy --all-targets $VBARE --target ${{ matrix.target }} -- -D warnings
           cargo +${{ matrix.rust }} clippy --all-targets $BOTH_FORMS --target ${{ matrix.target }} -- -D warnings
+          cargo +${{ matrix.rust }} clippy --all-targets $NEW --target ${{ matrix.target }} -- -D warnings
 
       - name: Build
         run: |
@@ -92,6 +106,12 @@ jobs:
         if: matrix.run-tests
         run: cargo +${{ matrix.rust }} test --verbose $BOTH_FORMS --test cross_form_tests --target ${{ matrix.target }}
 
+      # MK-12 acceptance: the core build without the fallback alias compiles
+      # and tests (no legacy_chacha20_fallback in the feature list).
+      - name: Run tests (new)
+        if: matrix.run-tests
+        run: cargo +${{ matrix.rust }} test --verbose $NEW --target ${{ matrix.target }}
+
   # The `pqc` profile rejects the classical schemes and the 256-bit
   # Lamport rows on key generation and view dispatch; the classical
   # features stay enabled so the rejections are exercised.
@@ -99,12 +119,15 @@ jobs:
     needs: msrv
     name: Build PQ profile
     runs-on: [self-hosted, linux, x64]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
 
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Install Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+        # dtolnay/rust-toolchain stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
           components: rustfmt, clippy
 
@@ -131,12 +154,15 @@ jobs:
             rust: stable
             run-tests: true
     runs-on: [self-hosted, macos, arm64]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
 
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Install Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+        # dtolnay/rust-toolchain stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
           targets: ${{ matrix.target }}
           components: rustfmt, clippy
@@ -179,12 +205,15 @@ jobs:
     needs: [build_linux, build_macos, pqc]
     name: Security Audit
     runs-on: [self-hosted, linux, x64]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
 
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Install Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+        # dtolnay/rust-toolchain stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
 
       - name: Install cargo-audit
         run: command -v cargo-audit >/dev/null 2>&1 || cargo install cargo-audit

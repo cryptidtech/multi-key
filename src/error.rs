@@ -95,6 +95,13 @@ pub enum Error {
         /// The configured maximum decoded size
         max: usize,
     },
+    /// Trailing bytes follow the Multikey wire body
+    ///
+    /// Returned by the whole-value decode `Multikey::try_from` when the
+    /// input carries bytes beyond the first Multikey: the decode reports
+    /// the exact count of the unread bytes instead of dropping them.
+    #[error("{0} trailing bytes follow the Multikey wire body")]
+    TrailingBytes(usize),
     /// Incorrect Multikey sigil
     #[error("Missing Multikey sigil")]
     MissingSigil,
@@ -258,6 +265,13 @@ pub enum CipherError {
     /// Decryption error
     #[error("Decryption failed")]
     DecryptionFailed,
+    /// RNG failure during encryption
+    ///
+    /// Returned when the OS RNG (`getrandom`) fails to produce the fresh
+    /// per-encryption nonce (e.g. on constrained targets without entropy).
+    /// Propagated from the encryption path instead of panicking.
+    #[error("RNG failure: {0}")]
+    RngFailure(String),
 }
 
 /// Kdf errors created by this library
@@ -283,6 +297,12 @@ pub enum KdfError {
     /// Missing rounds error
     #[error("Missing KDF rounds")]
     MissingRounds,
+    /// Rounds below the KDF floor error
+    #[error("KDF rounds {0} are below the floor of 16")]
+    RoundsTooLow(usize),
+    /// Rounds above the u32 bound error
+    #[error("KDF rounds {0} exceed the u32 bound")]
+    RoundsTooLarge(usize),
 }
 
 /// Nonce errors created by this library
@@ -424,6 +444,14 @@ pub enum VerifyError {
     /// Bad signature
     #[error("Bad signature: {0}")]
     BadSignature(String),
+    /// Signature codec does not match the verified key
+    #[error("signature codec {signature} does not match the verified key codec {key}")]
+    MismatchedSignatureCodec {
+        /// The declared signature codec
+        signature: multi_codec::Codec,
+        /// The key codec the signature is verified against
+        key: multi_codec::Codec,
+    },
 }
 
 impl Error {
@@ -454,6 +482,7 @@ impl Error {
             Self::DuplicateAttribute(_) => "DuplicateAttribute",
             Self::TooManyAttributes(_, _) => "TooManyAttributes",
             Self::InputTooLarge { .. } => "InputTooLarge",
+            Self::TrailingBytes(_) => "TrailingBytes",
             Self::MissingSigil => "MissingSigil",
             Self::UnsupportedAlgorithm(_) => "UnsupportedAlgorithm",
         }

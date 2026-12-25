@@ -1,0 +1,44 @@
+name: Audit
+
+# XC-07: the dependency scan runs on a schedule instead of only after
+# builds, so new advisories surface even with no pushes.
+on:
+  schedule:
+    # Every Monday at 09:00 UTC.
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+# XC-02: least privilege.
+permissions:
+  contents: read
+
+# XC-01: the job runs on a self-hosted runner, so it carries the fork-PR
+# guard. Forked pull requests never execute on the self-hosted pool.
+jobs:
+  audit:
+    name: cargo audit and cargo deny
+    runs-on: [self-hosted, linux, x64]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+
+    steps:
+      # actions/checkout v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      # dtolnay/rust-toolchain stable
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+
+      - name: Install cargo-audit
+        run: |
+          command -v cargo-audit >/dev/null 2>&1 || cargo install cargo-audit --locked --version 0.23.0
+
+      - name: Run cargo audit
+        run: cargo audit
+
+      - name: Install cargo-deny
+        run: |
+          command -v cargo-deny >/dev/null 2>&1 || cargo install cargo-deny --locked --version 0.22.3
+
+      # XC-10: `deny.toml` is committed next to this workflow.
+      - name: Run cargo deny
+        run: cargo deny check advisories bans sources
