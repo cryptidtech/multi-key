@@ -510,7 +510,11 @@ fn test_attrid_deserialize_all_forms() {
 /// the readable serializer refuses a secret key unless it rides the
 /// explicit export helper: the readable forms print the struct of the
 /// type, and the struct of a secret key carries its bytes
-#[cfg(feature = "curve25519")]
+///
+/// The classic scheme views the refusal dispatches through live only in
+/// the non-pqc builds, so the test rides the same gate as the classic
+/// keysplit tests.
+#[cfg(all(feature = "curve25519", not(feature = "pqc")))]
 #[test]
 fn test_readable_refuses_a_secret_key() {
     let bytes =

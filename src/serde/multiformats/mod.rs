@@ -16,6 +16,7 @@
 //! read the wrapped attributes, and the binary serde form of the
 //! `multiformats` build goes through them.
 
+#[cfg(feature = "serde")]
 use zeroize::Zeroizing;
 
 /// The multiformats wire bytes of a [`Multikey`], exactly as the binary serde

@@ -1366,6 +1366,7 @@ mod tests {
     // ── MK-03: one recombination takes one contract ──────────────────────
 
     /// a share Multikey rewrapped around a mutated payload body
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
     fn rewrapped(share: &Multikey, mutate: impl FnOnce(&mut SharePayload)) -> Multikey {
         let mut payload = unwrap_share(share).unwrap();
         mutate(&mut payload);
