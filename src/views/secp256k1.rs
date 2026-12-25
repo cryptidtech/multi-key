@@ -390,10 +390,11 @@ impl<'a> VerifyView for View<'a> {
             return Err(VerifyError::MissingMessage.into());
         };
 
-        verifying_key.verify(msg, &sig).map_err(|e| {
-            println!("{}", e);
-            VerifyError::BadSignature(e.to_string())
-        })?;
+        // MK-17: the failure shape surfaces only through the structured
+        // result; the former println! leaked it into operator logs.
+        verifying_key
+            .verify(msg, &sig)
+            .map_err(|e| VerifyError::BadSignature(e.to_string()))?;
 
         Ok(())
     }
