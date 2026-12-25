@@ -254,6 +254,7 @@ fn test_key_split_share_payload_compact() {
 #[test]
 fn test_share_dual_attribute_compact() {
     use multi_key::keysplit::{self, DualPayload, set_share_dual, share_dual};
+    use subtle::ConstantTimeEq;
 
     let bytes =
         hex::decode("29a4592b7c28bfa6bd6a1d4ce1b2a4b0d1d1b8e9f0a1c2d3e4f5061728390ab1").unwrap();
@@ -272,9 +273,9 @@ fn test_share_dual_attribute_compact() {
         verifiers: Vec::new(),
     };
     set_share_dual(&mut share, &dual);
-    assert_eq!(
-        share_dual(&share).unwrap().as_ref(),
-        Some(&dual),
+    let got = share_dual(&share).unwrap().unwrap();
+    assert!(
+        bool::from(got.ct_eq(&dual)),
         "the attribute reads back from the key"
     );
 
