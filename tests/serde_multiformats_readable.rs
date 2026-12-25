@@ -500,3 +500,31 @@ fn test_attrid_deserialize_all_forms() {
     let bogus = AttrId::deserialize(StrDeserializer::<Error>::new("bogus"));
     assert!(bogus.is_err());
 }
+
+/// the readable serializer refuses a secret key unless it rides the
+/// explicit export helper: the readable forms print the struct of the
+/// type, and the struct of a secret key carries its bytes
+#[test]
+fn test_readable_refuses_a_secret_key() {
+    let bytes =
+        hex::decode("7e48467029ffb9f6282b56e9ce131cead6e4bd061a3500697c57ac7034cf86f2").unwrap();
+    let sk = Builder::new(Codec::Ed25519Priv)
+        .with_key_bytes(&bytes)
+        .try_build()
+        .unwrap();
+
+    let refused = serde_json::to_string(&sk);
+    assert!(refused.is_err(), "the readable form of a secret key serialized: {refused:?}");
+    let err = refused.unwrap_err().to_string();
+    assert!(
+        err.contains("export_readable"),
+        "the readable refusal does not name the explicit export helper: {err}"
+    );
+
+    // the binary form carries the wire bytes as before: the refusal is the
+    // readable branch only
+    let mut buf = Vec::new();
+    ciborium::into_writer(&sk, &mut buf).unwrap();
+    let back: Multikey = ciborium::from_reader(buf.as_slice()).unwrap();
+    assert_eq!(back, sk, "the binary form of the secret key round-trips");
+}
