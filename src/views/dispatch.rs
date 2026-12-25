@@ -33,6 +33,8 @@ use crate::views::ed25519_mldsa65;
 use crate::views::fn_dsa;
 #[cfg(feature = "frodokem")]
 use crate::views::frodokem;
+#[cfg(feature = "hqc")]
+use crate::views::hqc;
 #[cfg(feature = "lamport")]
 use crate::views::lamport;
 #[cfg(feature = "lamport")]
@@ -169,6 +171,13 @@ pub(crate) fn dispatch_attr_view<'a>(mk: &'a Multikey) -> Result<Box<dyn AttrVie
         Codec::Mlkem768Pub | Codec::Mlkem768Priv | Codec::Mlkem1024Pub | Codec::Mlkem1024Priv => {
             Ok(Box::new(ml_kem::View::try_from(mk)?))
         }
+        #[cfg(feature = "hqc")]
+        Codec::Hqc128Pub
+        | Codec::Hqc128Priv
+        | Codec::Hqc192Pub
+        | Codec::Hqc192Priv
+        | Codec::Hqc256Pub
+        | Codec::Hqc256Priv => Ok(Box::new(hqc::View::try_from(mk)?)),
         #[cfg(feature = "sntrup")]
         Codec::Sntrup761Pub
         | Codec::Sntrup761Priv
@@ -427,6 +436,13 @@ pub(crate) fn dispatch_data_view<'a>(mk: &'a Multikey) -> Result<Box<dyn DataVie
         Codec::Mlkem768Pub | Codec::Mlkem768Priv | Codec::Mlkem1024Pub | Codec::Mlkem1024Priv => {
             Ok(Box::new(ml_kem::View::try_from(mk)?))
         }
+        #[cfg(feature = "hqc")]
+        Codec::Hqc128Pub
+        | Codec::Hqc128Priv
+        | Codec::Hqc192Pub
+        | Codec::Hqc192Priv
+        | Codec::Hqc256Pub
+        | Codec::Hqc256Priv => Ok(Box::new(hqc::View::try_from(mk)?)),
         #[cfg(feature = "sntrup")]
         Codec::Sntrup761Pub
         | Codec::Sntrup761Priv
@@ -738,6 +754,13 @@ pub(crate) fn dispatch_conv_view<'a>(mk: &'a Multikey) -> Result<Box<dyn ConvVie
         Codec::Mlkem768Pub | Codec::Mlkem768Priv | Codec::Mlkem1024Pub | Codec::Mlkem1024Priv => {
             Ok(Box::new(ml_kem::View::try_from(mk)?))
         }
+        #[cfg(feature = "hqc")]
+        Codec::Hqc128Pub
+        | Codec::Hqc128Priv
+        | Codec::Hqc192Pub
+        | Codec::Hqc192Priv
+        | Codec::Hqc256Pub
+        | Codec::Hqc256Priv => Ok(Box::new(hqc::View::try_from(mk)?)),
         #[cfg(feature = "sntrup")]
         Codec::Sntrup761Pub
         | Codec::Sntrup761Priv
@@ -983,6 +1006,13 @@ pub(crate) fn dispatch_fingerprint_view<'a>(
         Codec::Mlkem768Pub | Codec::Mlkem768Priv | Codec::Mlkem1024Pub | Codec::Mlkem1024Priv => {
             Ok(Box::new(ml_kem::View::try_from(mk)?))
         }
+        #[cfg(feature = "hqc")]
+        Codec::Hqc128Pub
+        | Codec::Hqc128Priv
+        | Codec::Hqc192Pub
+        | Codec::Hqc192Priv
+        | Codec::Hqc256Pub
+        | Codec::Hqc256Priv => Ok(Box::new(hqc::View::try_from(mk)?)),
         #[cfg(feature = "sntrup")]
         Codec::Sntrup761Pub
         | Codec::Sntrup761Priv
@@ -1187,6 +1217,13 @@ pub(crate) fn dispatch_seal_view<'a>(mk: &'a Multikey) -> Result<Box<dyn SealVie
         Codec::Mlkem768Pub | Codec::Mlkem768Priv | Codec::Mlkem1024Pub | Codec::Mlkem1024Priv => {
             Ok(Box::new(ml_kem::View::try_from(mk)?))
         }
+        #[cfg(feature = "hqc")]
+        Codec::Hqc128Pub
+        | Codec::Hqc128Priv
+        | Codec::Hqc192Pub
+        | Codec::Hqc192Priv
+        | Codec::Hqc256Pub
+        | Codec::Hqc256Priv => Ok(Box::new(hqc::View::try_from(mk)?)),
         #[cfg(feature = "sntrup")]
         Codec::Sntrup761Pub
         | Codec::Sntrup761Priv
@@ -1269,6 +1306,13 @@ pub(crate) fn dispatch_open_view<'a>(mk: &'a Multikey) -> Result<Box<dyn OpenVie
         Codec::Mlkem768Pub | Codec::Mlkem768Priv | Codec::Mlkem1024Pub | Codec::Mlkem1024Priv => {
             Ok(Box::new(ml_kem::View::try_from(mk)?))
         }
+        #[cfg(feature = "hqc")]
+        Codec::Hqc128Pub
+        | Codec::Hqc128Priv
+        | Codec::Hqc192Pub
+        | Codec::Hqc192Priv
+        | Codec::Hqc256Pub
+        | Codec::Hqc256Priv => Ok(Box::new(hqc::View::try_from(mk)?)),
         #[cfg(feature = "sntrup")]
         Codec::Sntrup761Pub
         | Codec::Sntrup761Priv

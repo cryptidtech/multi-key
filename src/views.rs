@@ -60,6 +60,8 @@ pub(crate) mod fn_dsa;
 pub(crate) mod frodokem;
 #[cfg(feature = "frodokem")]
 pub(crate) mod frodokem_helper;
+#[cfg(feature = "hqc")]
+pub(crate) mod hqc;
 #[cfg(feature = "lamport")]
 pub(crate) mod lamport;
 #[cfg(feature = "lamport")]
@@ -122,6 +124,7 @@ pub mod builder;
     feature = "curve25519",
     feature = "deprecated",
     feature = "frodokem",
+    feature = "hqc",
     feature = "ml-kem",
     feature = "p256",
     feature = "p384",

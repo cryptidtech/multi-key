@@ -47,6 +47,7 @@ default = [
     "curve25519",
     "fn-dsa",
     "frodokem",
+    "hqc",
     "lamport",
     "mayo",
     "ml-dsa",
@@ -74,6 +75,8 @@ deprecated = ["aead", "chacha20/rng", "dep:blake3", "dep:chacha20", "dep:pq-mcel
 fn-dsa = ["dep:fn-dsa", "dep:rand_core_06"]
 # FrodoKEM sealing keys.
 frodokem = ["aead", "dep:blake3", "dep:frodo-kem-rs", "dep:getrandom"]
+# HQC (FIPS 207 draft) sealing keys.
+hqc = ["aead", "dep:hqc-kem"]
 # Lamport and merkle-tree Lamport one-time signing keys.
 lamport = [
     "dep:blake2",
@@ -215,6 +218,7 @@ frodo-kem-rs = { version = "0.9", default-features = false, features = ["frodo64
 getrandom = { version = "0.4", features = ["sys_rng"], optional = true }
 hex = "0.4"
 hkdf = { version = "0.13", optional = true }
+hqc-kem = { version = "0.1.0-rc.3", default-features = false, features = ["alloc", "dcap", "ecap", "kgen"], optional = true }
 k256 = { version = "0.14", features = ["ecdh"], optional = true }
 lamport_signature_plus = { version = "0.5.0", optional = true }
 ml-dsa = { version = "0.1.1", optional = true }

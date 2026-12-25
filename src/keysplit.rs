@@ -910,6 +910,7 @@ pub fn combine(shares: &[Multikey]) -> Result<Multikey, Error> {
         feature = "deprecated",
         feature = "fn-dsa",
         feature = "frodokem",
+        feature = "hqc",
         feature = "mayo",
         feature = "ml-dsa",
         feature = "ml-kem",
@@ -947,6 +948,7 @@ mod tests {
         feature = "deprecated",
         feature = "fn-dsa",
         feature = "frodokem",
+        feature = "hqc",
         feature = "mayo",
         feature = "ml-dsa",
         feature = "ml-kem",
@@ -1070,6 +1072,12 @@ mod tests {
         #[test]
         fn roundtrip_frodokem() {
             assert_all(&crate::mk::FRODOKEM_KEY_CODECS);
+        }
+
+        #[cfg(feature = "hqc")]
+        #[test]
+        fn roundtrip_hqc() {
+            assert_all(&crate::mk::HQC_KEY_CODECS);
         }
 
         // ── Hybrid (classical + post-quantum) keys → gf256 byte path ──

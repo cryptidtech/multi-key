@@ -90,7 +90,7 @@
 //!
 //! Each algorithm and curve is its own feature: `bcrypt`, `bls12-381`,
 //! `chacha20`, `curve25519` (Ed25519, X25519, XEdDSA), `fn-dsa`, `frodokem`,
-//! `lamport`, `mayo`, `ml-dsa`, `ml-kem`, `p256`, `p384`, `p521`, `rsa`,
+//! `hqc`, `lamport`, `mayo`, `ml-dsa`, `ml-kem`, `p256`, `p384`, `p521`, `rsa`,
 //! `secp256k1`, `slh-dsa`, `sntrup`, and `xmss`, all enabled by default.
 //! `threshold` (default) adds key splitting and the threshold marker
 //! attributes. A hybrid key type compiles when every feature it combines is
@@ -195,9 +195,9 @@ pub mod keysplit;
 /// Multikey type and functions
 pub mod mk;
 pub use mk::{
-    Builder, EncodedMultikey, FN_DSA_KEY_CODECS, KEY_CODECS, KEY_SHARE_CODECS, MAX_ATTRIBUTES,
-    MAX_DECODED_SIZE, ML_DSA_KEY_CODECS, ML_KEM_KEY_CODECS, Multikey, SLH_DSA_KEY_CODECS,
-    X25519_KEY_CODECS, signature_codec,
+    Builder, EncodedMultikey, FN_DSA_KEY_CODECS, HQC_KEY_CODECS, KEY_CODECS, KEY_SHARE_CODECS,
+    MAX_ATTRIBUTES, MAX_DECODED_SIZE, ML_DSA_KEY_CODECS, ML_KEM_KEY_CODECS, Multikey,
+    SLH_DSA_KEY_CODECS, X25519_KEY_CODECS, signature_codec,
 };
 #[cfg(feature = "lamport")]
 pub use mk::{LAMPORT_MERKLE_KEY_CODECS, LAMPORT_MERKLE_KEY_SHARE_CODECS};

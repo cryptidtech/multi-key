@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- HQC-128, HQC-192, and HQC-256 (FIPS 207 draft) sealing keys behind the new default `hqc` feature, backed by `hqc-kem` 0.1.0-rc.3. The codecs are the existing multi-codec rows `hqc128-pub` 0x124a, `hqc192-pub` 0x124b, `hqc256-pub` 0x124c, `hqc128-priv` 0x1357, `hqc192-priv` 0x1358, and `hqc256-priv` 0x1359. `Builder::new_from_random_bytes` generates the key from the caller's `rng`; the private key data is the full decapsulation key (2321, 4602, or 7333 bytes), which embeds the public key, so `to_public_key` recovers it without a separate seed. The view API matches ML-KEM and FrodoKEM: `seal` encapsulates to a public key and AEAD-seals the plaintext with XChaCha20-Poly1305, ChaCha20-Poly1305, or AES-256-GCM under an HKDF key with the info label `hqc-seal`, and `open` decapsulates with the private key. HQC keys are post-quantum, so the `pqc` profile keeps them. SSH conversion returns `UnsupportedAlgorithm`.
+- `HQC_KEY_CODECS`, the HQC private-key codecs supported for key generation, re-exported at the crate root next to `ML_KEM_KEY_CODECS`.
+
+### Tests
+
+- `views::hqc` pins the first HQC-128 known-answer vector of the reference implementation (`tests/data/hqc128_kat0.txt`, count 0 of `hqc-1.rsp`): the public key recovered from the KAT private key and the shared secret decapsulated from the KAT ciphertext match the vector. Round-trip tests cover key generation, key sizes, seeded determinism, public-key derivation, fingerprints, seal/open with every allowed AEAD, AAD binding, wrong-key and wrong-half rejection, and malformed inputs at every level; `keysplit` round trips every HQC level.
+
 ## [5.1.0] - 2026-12-23
 
 ### Added
