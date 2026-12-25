@@ -29,7 +29,7 @@ bcrypt = ["dep:bcrypt-pbkdf"]
 # BLS12-381 G1/G2 signing keys and their threshold shares.
 bls12-381 = ["dep:blsful", "dep:elliptic-curve", "dep:vsss-rs", "multi-sig/bls12-381"]
 # ChaCha20-Poly1305 symmetric cipher keys.
-chacha20 = ["dep:chacha20", "dep:chacha20poly1305", "dep:poly1305", "multi-sig/chacha20"]
+chacha20 = ["dep:chacha20", "dep:chacha20poly1305", "dep:poly1305", "dep:getrandom", "multi-sig/chacha20"]
 # Ed25519 signing, X25519 sealing, and XEdDSA.
 curve25519 = [
     "aead",
