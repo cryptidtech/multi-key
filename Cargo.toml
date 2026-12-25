@@ -84,10 +84,11 @@ lamport = [
     "dep:shake",
     "multi-sig/lamport",
 ]
-# Legacy bare-ChaCha20 fallback for keys encrypted before AEAD was added.
-# When disabled (default), AEAD decryption failure is a hard error — never
-# silently downgrade to unauthenticated ChaCha20. Enable only to migrate
-# pre-AEAD keystores; a warning is emitted on every fallback.
+// Inert alias of `chacha20`, kept so shared CI commands and downstream
+// feature lists that name it keep resolving. The legacy bare-ChaCha20
+// fallback it once enabled was removed (audit finding MK-12, the
+// unauthenticated decrypt path): AEAD authentication failure is a hard
+// error, never a silent downgrade to unauthenticated ChaCha20.
 legacy_chacha20_fallback = ["chacha20"]
 # MAYO signing keys.
 mayo = ["dep:pq-mayo", "dep:signature"]
