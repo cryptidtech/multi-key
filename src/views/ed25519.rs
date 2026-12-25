@@ -334,3 +334,144 @@ impl<'a> VerifyView for View<'a> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Builder as MkBuilder;
+    use crate::ViewBuilder as MkViewBuilder;
+    use multi_util::CodecInfo;
+
+    /// MK-02: a Multikey whose KeyData attribute carries fewer bytes than
+    /// its codec defines must surface a structured conversion error at
+    /// every fixed-width attribute read — never a slice panic (DoS) and
+    /// never a silent truncation.
+    #[test]
+    fn test_short_key_data_is_a_structured_error() {
+        // Ed25519Priv with a 16-byte KeyData: the conversion and sign
+        // paths refuse instead of panicking on the 32-byte slice.
+        let short_priv = Builder::new(Codec::Ed25519Priv)
+            .with_key_bytes(&[7u8; 16])
+            .try_build()
+            .unwrap();
+        assert!(
+            matches!(
+                MkViewBuilder::new(&short_priv)
+                    .conv()
+                    .build()
+                    .unwrap()
+                    .to_public_key(),
+                Err(Error::Conversions(ConversionsError::SecretKeyFailure(_)))
+            ),
+            "short Ed25519 secret key must be a structured error"
+        );
+        assert!(
+            matches!(
+                MkViewBuilder::new(&short_priv)
+                    .sign()
+                    .build()
+                    .unwrap()
+                    .sign(b"m", false, None),
+                Err(Error::Conversions(ConversionsError::SecretKeyFailure(_)))
+            ),
+            "short Ed25519 secret key must refuse to sign"
+        );
+
+        // Ed25519Pub with a 16-byte KeyData: the verify path refuses.
+        let short_pub = Builder::new(Codec::Ed25519Pub)
+            .with_key_bytes(&[7u8; 16])
+            .try_build()
+            .unwrap();
+        let ms = ms::Builder::new(Codec::EddsaMsig)
+            .with_signature_bytes(&[7u8; 64])
+            .try_build()
+            .unwrap();
+        assert!(
+            matches!(
+                MkViewBuilder::new(&short_pub)
+                    .verify()
+                    .build()
+                    .unwrap()
+                    .verify(&ms, Some(b"m")),
+                Err(Error::Conversions(ConversionsError::PublicKeyFailure(_)))
+            ),
+            "short Ed25519 public key must be a structured error"
+        );
+
+        // secp256k1 with a 20-byte KeyData: the conversion path refuses.
+        let short_priv = Builder::new(Codec::Secp256K1Priv)
+            .with_key_bytes(&[7u8; 20])
+            .try_build()
+            .unwrap();
+        assert!(
+            matches!(
+                MkViewBuilder::new(&short_priv)
+                    .conv()
+                    .build()
+                    .unwrap()
+                    .to_public_key(),
+                Err(Error::Conversions(ConversionsError::SecretKeyFailure(_)))
+            ),
+            "short secp256k1 secret key must be a structured error"
+        );
+
+        // BLS12-381 G1 with a 24-byte KeyData: the conversion path refuses.
+        let short_priv = Builder::new(Codec::Bls12381G1Priv)
+            .with_key_bytes(&[7u8; 24])
+            .try_build()
+            .unwrap();
+        assert!(
+            matches!(
+                MkViewBuilder::new(&short_priv)
+                    .conv()
+                    .build()
+                    .unwrap()
+                    .to_public_key(),
+                Err(Error::Conversions(ConversionsError::SecretKeyFailure(_)))
+            ),
+            "short BLS12-381 secret key must be a structured error"
+        );
+
+        // A BLS12-381 G1 signature payload shorter than the 48-byte group
+        // encoding rejects as a bad signature instead of slicing.
+        let mut rng = rand::rng();
+        let sk = Builder::new_from_random_bytes(Codec::Bls12381G1Priv, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let pk = MkViewBuilder::new(&sk)
+            .conv()
+            .build()
+            .unwrap()
+            .to_public_key()
+            .unwrap();
+        let real = MkViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign(b"m", false, None)
+            .unwrap();
+        let scheme = ViewBuilder::new(&real)
+            .attr()
+            .build()
+            .unwrap()
+            .scheme()
+            .unwrap();
+        let short_sig = ms::Builder::new(real.codec())
+            .with_scheme(scheme)
+            .with_signature_bytes(&[7u8; 10])
+            .try_build()
+            .unwrap();
+        assert!(
+            matches!(
+                MkViewBuilder::new(&pk)
+                    .verify()
+                    .build()
+                    .unwrap()
+                    .verify(&short_sig, Some(b"m")),
+                Err(Error::Verify(VerifyError::BadSignature(_)))
+            ),
+            "a short BLS12-381 signature payload must reject as bad signature"
+        );
+    }
+}
