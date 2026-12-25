@@ -1482,4 +1482,24 @@ mod tests {
             "the dual payload debug prints the scalar share bytes: {dbg}"
         );
     }
+    /// the constant-time equality of two share payloads compares them
+    /// through their sealed bodies and never short-circuits on the first
+    /// unequal byte of the secret material
+    #[test]
+    fn test_share_payload_ct_eq_compares_through_the_body() {
+        use subtle::ConstantTimeEq;
+
+        let payload = debug_share_payload();
+        let same = payload.clone();
+        assert!(
+            bool::from(payload.ct_eq(&same)),
+            "two equal share payloads ct-compare unequal"
+        );
+        let mut other = payload.clone();
+        other.value = Zeroizing::new(vec![0x09; 32]);
+        assert!(
+            !bool::from(payload.ct_eq(&other)),
+            "two unequal share payloads ct-compare equal"
+        );
+    }
 }

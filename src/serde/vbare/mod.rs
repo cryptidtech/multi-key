@@ -820,3 +820,61 @@ impl VbareValue for ThresholdData {
         domain_body::threshold_data(body)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The standalone seal helpers seal the same bytes as the trait seal
+    /// of each value: one helper per secret-bearing value, every returned
+    /// buffer wiped when the caller is done with it
+    #[cfg(feature = "threshold")]
+    #[test]
+    fn test_the_seal_helpers_seal_the_trait_form() {
+        let mk = Multikey {
+            codec: Codec::Ed25519Priv,
+            comment: String::new(),
+            attributes: crate::mk::Attributes::new(),
+        };
+        let sealed = seal_multikey(&mk).unwrap();
+        assert_eq!(
+            &sealed[..],
+            &seal_multikey(&mk).unwrap()[..],
+            "the multikey seal helper is deterministic"
+        );
+        assert_eq!(
+            &sealed[..],
+            &mk.seal().unwrap()[..],
+            "the multikey seal helper seals the trait form"
+        );
+
+        let payload = SharePayload {
+            codec: u64::from(Codec::Ed25519Priv),
+            threshold: 2,
+            limit: 3,
+            scheme: Scheme::Feldman,
+            identifier: vec![0x01; 32],
+            value: Zeroizing::new(vec![0x02; 32]),
+            verifiers: Some(vec![vec![0x03; 33]]),
+            dual: None,
+        };
+        let sealed_share = seal_share_payload(&payload).unwrap();
+        assert_eq!(
+            &sealed_share[..],
+            &payload.seal().unwrap()[..],
+            "the share payload helper seals the trait form"
+        );
+
+        let dual = DualPayload {
+            identifier: vec![0x04; 32],
+            value: Zeroizing::new(vec![0x05; 32]),
+            verifiers: vec![vec![0x06; 33]],
+        };
+        let sealed_dual = seal_dual_payload(&dual).unwrap();
+        assert_eq!(
+            &sealed_dual[..],
+            &dual.seal().unwrap()[..],
+            "the dual payload helper seals the trait form"
+        );
+    }
+}
