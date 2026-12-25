@@ -822,6 +822,105 @@ mod tests {
         }
     }
 
+    /// MK-01: a plain Lamport key is ONE-TIME. The plain `sign` surface
+    /// refuses — signing through it cannot hand back the spent state, so a
+    /// caller could collect two signatures under one key. The only signing
+    /// path is `sign_advance`, which returns the signature and the advanced
+    /// (spent) key in one unit, and a persisted spent key rejects further
+    /// advances.
+    #[test]
+    fn test_plain_lamport_sign_refuses_and_sign_advances() {
+        let mut rng = rand::rng();
+        let sk = MkBuilder::new_from_random_bytes(Codec::LamportSha3512Priv, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let pk = ViewBuilder::new(&sk)
+            .conv()
+            .build()
+            .unwrap()
+            .to_public_key()
+            .unwrap();
+        let msg = b"one-time lamport message";
+
+        // `sign` refuses the one-time key
+        let err = ViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign(msg, false, None)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(err, Error::UnsupportedAlgorithm(_)),
+            "plain Lamport sign must refuse, got: {err}"
+        );
+
+        // `sign_advance` signs and returns the spent key in one unit
+        let (ms, advanced) = ViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(msg, false, None)
+            .unwrap();
+        ViewBuilder::new(&pk)
+            .verify()
+            .build()
+            .unwrap()
+            .verify(&ms, Some(msg))
+            .unwrap();
+
+        // the persisted spent key rejects further advances
+        let err = ViewBuilder::new(&advanced)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(msg, false, None)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(err, Error::Sign(SignError::SpentSigningKey)),
+            "an advanced plain Lamport key is spent, got: {err}"
+        );
+
+        // the share surface refuses, advances, and spends the same way
+        let shares = ViewBuilder::new(&sk)
+            .threshold()
+            .build()
+            .unwrap()
+            .split(2, 3)
+            .unwrap();
+        let err = ViewBuilder::new(&shares[0])
+            .sign()
+            .build()
+            .unwrap()
+            .sign(msg, false, None)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(err, Error::UnsupportedAlgorithm(_)),
+            "plain Lamport share sign must refuse, got: {err}"
+        );
+        let advanced_share = ViewBuilder::new(&shares[1])
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(msg, false, None)
+            .unwrap()
+            .1;
+        let err = ViewBuilder::new(&advanced_share)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(msg, false, None)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(err, Error::Sign(SignError::SpentSigningKey)),
+            "an advanced plain Lamport share is spent, got: {err}"
+        );
+    }
+
     #[test]
     fn test_lamport_threshold_sign_combine() {
         use multi_sig::ViewBuilder as SigViewBuilder;
