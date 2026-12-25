@@ -9,14 +9,26 @@
 //! `serde` and `multiformats` features.
 
 use multi_base::Base;
+#[cfg(any(
+    feature = "curve25519",
+    all(feature = "bls12-381", feature = "bcrypt", not(feature = "pqc"))
+))]
 use multi_codec::Codec;
 use multi_trait::Null;
-#[cfg(not(feature = "pqc"))]
+#[cfg(all(not(feature = "pqc"), feature = "curve25519"))]
 use multi_util::BaseEncoded;
 use serde_test::{Configure, Token, assert_tokens};
 
-use multi_key::{Builder, EncodedMultikey, Multikey, nonce};
-#[cfg(not(feature = "pqc"))]
+#[cfg(any(
+    feature = "curve25519",
+    all(feature = "bls12-381", feature = "bcrypt", not(feature = "pqc"))
+))]
+use multi_key::Builder;
+use multi_key::{EncodedMultikey, Multikey, nonce};
+#[cfg(all(
+    not(feature = "pqc"),
+    any(feature = "curve25519", all(feature = "bls12-381", feature = "bcrypt"))
+))]
 use multi_key::{ViewBuilder, cipher, kdf};
 
 #[cfg(all(

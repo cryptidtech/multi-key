@@ -3721,11 +3721,11 @@ mod tests {
         // the stream decoder keeps its tail handback contract
         let (_, rest) = Multikey::try_decode_from(tampered.as_slice()).unwrap();
         assert_eq!(rest, [0xabu8].as_slice());
-        assert!(
-            Multikey::try_decode_from(wire.as_slice())
-                .unwrap()
-                .1
-                .is_empty()
+        let (_, tail) = Multikey::try_decode_from(wire.as_slice()).unwrap();
+        assert_eq!(
+            tail,
+            Vec::<u8>::new(),
+            "the canonical wire must decode with no tail handback"
         );
     }
 
@@ -3809,6 +3809,10 @@ mod tests {
         // Codec::Ed25519Priv with `curve25519` off and panic on the unwrap.
         #[cfg(not(feature = "pqc"))]
         for codec in KEY_CODECS.iter().copied().chain(RSA_KEY_CODECS) {
+            // each arm gates its codec by its own minting feature, which
+            // matches! cannot express per arm (a single matches! would drop
+            // the feature conditions), so the match-shaped lint is silenced
+            #[allow(clippy::match_like_matches_macro)]
             let mints = match codec {
                 Codec::Ed25519Priv => cfg!(feature = "curve25519"),
                 Codec::Secp256K1Priv => cfg!(feature = "secp256k1"),

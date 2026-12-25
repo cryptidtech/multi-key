@@ -354,10 +354,11 @@ impl<'a> VerifyView for View<'a> {
     }
 }
 
-#[cfg(test)]
+// every test here drives view dispatch on classical-codec keys, which the
+// pqc profile refuses, so the whole module is the not-pqc test surface
+#[cfg(all(test, not(feature = "pqc")))]
 mod tests {
     use super::*;
-    use crate::Builder as MkBuilder;
     use crate::ViewBuilder as MkViewBuilder;
     use multi_sig::views::bls12381::SchemeTypeId;
     use multi_util::CodecInfo;

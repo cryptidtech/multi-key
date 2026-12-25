@@ -8,23 +8,33 @@
 //! every key that carries no payload attribute is unchanged. This target
 //! needs the `serde` and `multiformats` features.
 
-#[cfg(not(feature = "pqc"))]
+#[cfg(all(not(feature = "pqc"), feature = "curve25519"))]
 use multi_base::Base;
-#[cfg(not(feature = "pqc"))]
+#[cfg(all(
+    not(feature = "pqc"),
+    any(feature = "curve25519", all(feature = "threshold", feature = "p256"))
+))]
 use multi_codec::Codec;
-#[cfg(not(feature = "pqc"))]
+#[cfg(all(not(feature = "pqc"), feature = "curve25519"))]
 use multi_hash::EncodedMultihash;
-#[cfg(not(feature = "pqc"))]
+#[cfg(all(not(feature = "pqc"), feature = "curve25519"))]
 use multi_trait::EncodeInto;
 use multi_trait::Null;
-#[cfg(not(feature = "pqc"))]
+#[cfg(all(not(feature = "pqc"), feature = "curve25519"))]
 use multi_util::CodecInfo;
 use serde_test::{Configure, Token, assert_de_tokens, assert_de_tokens_error, assert_tokens};
 
-#[cfg(not(feature = "pqc"))]
-use multi_key::{AttrId, Builder, ViewBuilder};
+#[cfg(all(not(feature = "pqc"), all(feature = "threshold", feature = "p256")))]
+use multi_key::AttrId;
+#[cfg(all(
+    not(feature = "pqc"),
+    any(feature = "curve25519", all(feature = "threshold", feature = "p256"))
+))]
+use multi_key::Builder;
+#[cfg(all(not(feature = "pqc"), feature = "curve25519"))]
+use multi_key::ViewBuilder;
 use multi_key::{Multikey, nonce};
-#[cfg(not(feature = "pqc"))]
+#[cfg(all(not(feature = "pqc"), all(feature = "threshold", feature = "p256")))]
 use zeroize::Zeroizing;
 
 #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
