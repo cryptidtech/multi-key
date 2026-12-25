@@ -335,3 +335,70 @@ impl<'a> FingerprintView for View<'a> {
         Ok(b.try_build()?)
     }
 }
+
+#[cfg(all(test, feature = "chacha20", feature = "curve25519"))]
+mod tests {
+    use super::*;
+    use crate::ViewBuilder;
+    use crate::mk::Attributes;
+
+    /// a Chacha20Poly1305 cipher Multikey carrying `KEY_SIZE` key bytes
+    /// and a `nonce_len`-byte CipherNonce
+    fn cipher_multikey(nonce_len: usize) -> Multikey {
+        let mut attributes = Attributes::new();
+        attributes.insert(AttrId::KeyData, Zeroizing::new(vec![7u8; KEY_SIZE]));
+        attributes.insert(
+            AttrId::CipherNonce,
+            Zeroizing::new(vec![9u8; nonce_len]),
+        );
+        Multikey {
+            codec: Codec::Chacha20Poly1305,
+            comment: String::new(),
+            attributes,
+        }
+    }
+
+    /// MK-05: a cipher Multikey whose CipherNonce attribute is not the
+    /// RFC8439 12-byte ChaCha20 nonce must surface a structured
+    /// CipherError at the encrypt leg, never a panic from an unchecked
+    /// nonce slice.
+    #[test]
+    fn test_encrypt_wrong_length_nonce_is_a_structured_error() {
+        let plain = crate::Builder::new(Codec::Ed25519Priv)
+            .with_key_bytes(&[7u8; 32])
+            .try_build()
+            .unwrap();
+        let err = ViewBuilder::new(&plain)
+            .cipher(&cipher_multikey(8))
+            .build()
+            .unwrap()
+            .encrypt();
+        assert!(
+            matches!(err, Err(Error::Cipher(CipherError::InvalidNonceLen))),
+            "an 8-byte cipher nonce must be a structured error, got: {err:?}"
+        );
+    }
+
+    /// MK-05: the decrypt leg reads its nonce through the same
+    /// attribute view, so the wrong-length nonce refuses there too.
+    #[test]
+    fn test_decrypt_wrong_length_nonce_is_a_structured_error() {
+        let mut attributes = Attributes::new();
+        attributes.insert(AttrId::KeyData, Zeroizing::new(vec![0u8; 64]));
+        attributes.insert(AttrId::KeyIsEncrypted, Zeroizing::new(vec![1u8]));
+        let enc = Multikey {
+            codec: Codec::Ed25519Priv,
+            comment: String::new(),
+            attributes,
+        };
+        let err = ViewBuilder::new(&enc)
+            .cipher(&cipher_multikey(8))
+            .build()
+            .unwrap()
+            .decrypt();
+        assert!(
+            matches!(err, Err(Error::Cipher(CipherError::InvalidNonceLen))),
+            "an 8-byte cipher nonce must be a structured error on decrypt, got: {err:?}"
+        );
+    }
+}
