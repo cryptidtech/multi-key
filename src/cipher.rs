@@ -96,7 +96,7 @@ mod tests {
             .unwrap();
         // create a kdf multikey
         let kdfmk = kdf::Builder::new(Codec::BcryptPbkdf)
-            .with_rounds(10)
+            .with_rounds(16)
             .with_salt(&salt)
             .try_build()
             .unwrap();

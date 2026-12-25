@@ -10,6 +10,12 @@ use zeroize::Zeroizing;
 #[cfg(any(feature = "bcrypt", feature = "chacha20"))]
 pub(crate) const SALT_LENGTH: usize = 32;
 
+/// The BCrypt PBKDF rounds floor: a derive under this cost is cheap enough
+/// to make an offline search of the passphrase viable, so the derive
+/// refuses it (MK-06).
+#[cfg(feature = "bcrypt")]
+pub(crate) const KDF_ROUNDS_FLOOR: usize = 16;
+
 /// Multikey builder constructs kdf multikeys.
 #[derive(Clone, Debug, Default)]
 pub struct Builder {
@@ -102,7 +108,7 @@ mod tests {
         let salt = hex::decode("8bb78be51ac7cc98f44e38947ff8a128764ec039b89687a790dfa8444ba97682")
             .unwrap();
         let kdfmk = Builder::new(Codec::BcryptPbkdf)
-            .with_rounds(10)
+            .with_rounds(16)
             .with_salt(&salt)
             .try_build()
             .unwrap();
@@ -123,13 +129,13 @@ mod tests {
         let kattr = ViewBuilder::new(&ciphermk).kdf_attr().build().unwrap();
         assert_eq!(Codec::BcryptPbkdf, kattr.kdf_codec().unwrap());
         assert_eq!(salt, kattr.salt_bytes().unwrap().to_vec());
-        assert_eq!(10, kattr.rounds().unwrap());
+        assert_eq!(16, kattr.rounds().unwrap());
 
         let kd = ViewBuilder::new(&ciphermk).data().build().unwrap();
         assert_eq!(
             vec![
-                119, 109, 13, 221, 140, 26, 88, 179, 135, 17, 119, 25, 176, 99, 5, 2, 203, 25, 82,
-                16, 161, 246, 176, 139, 8, 101, 174, 7, 240, 67, 237, 107
+                134, 126, 123, 12, 203, 181, 181, 77, 14, 73, 130, 139, 247, 79, 115, 89, 212, 34,
+                92, 2, 109, 53, 131, 36, 194, 241, 240, 168, 117, 132, 92, 236
             ],
             kd.secret_bytes().unwrap().to_vec()
         );

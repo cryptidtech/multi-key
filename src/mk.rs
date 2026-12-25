@@ -3333,7 +3333,7 @@ mod tests {
                 let mk2 = {
                     let kdfmk = kdf::Builder::new(Codec::BcryptPbkdf)
                         .with_random_salt(kdf::SALT_LENGTH, &mut rng)
-                        .with_rounds(10)
+                        .with_rounds(16)
                         .try_build()
                         .unwrap();
                     let ciphermk = cipher::Builder::new(Codec::Chacha20Poly1305)

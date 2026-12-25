@@ -297,6 +297,12 @@ pub enum KdfError {
     /// Missing rounds error
     #[error("Missing KDF rounds")]
     MissingRounds,
+    /// Rounds below the KDF floor error
+    #[error("KDF rounds {0} are below the floor of 16")]
+    RoundsTooLow(usize),
+    /// Rounds above the u32 bound error
+    #[error("KDF rounds {0} exceed the u32 bound")]
+    RoundsTooLarge(usize),
 }
 
 /// Nonce errors created by this library

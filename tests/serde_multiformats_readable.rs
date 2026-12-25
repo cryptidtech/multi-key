@@ -51,7 +51,7 @@ fn encrypted_secret_key() -> Multikey {
             .unwrap();
         let kdfmk = kdf::Builder::new(Codec::BcryptPbkdf)
             .with_salt(&salt)
-            .with_rounds(10)
+            .with_rounds(16)
             .try_build()
             .unwrap();
 
@@ -183,7 +183,7 @@ fn test_serde_encrypted_bls_secret_key_share_json() {
             .unwrap();
         let kdfmk = kdf::Builder::new(Codec::BcryptPbkdf)
             .with_salt(&salt)
-            .with_rounds(10)
+            .with_rounds(16)
             .try_build()
             .unwrap();
 
@@ -237,7 +237,7 @@ fn test_chacha20_aead_roundtrip() {
         hex::decode("621f20cfda140bd8bf83a899167428462929a41e9b68a8467bfc2455e9f98406").unwrap();
     let kdfmk = kdf::Builder::new(Codec::BcryptPbkdf)
         .with_salt(&salt)
-        .with_rounds(10)
+        .with_rounds(16)
         .try_build()
         .unwrap();
     let nonce = hex::decode("714e5abf0f7beae8aabbccdd").unwrap();

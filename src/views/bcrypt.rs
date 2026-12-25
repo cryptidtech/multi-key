@@ -5,7 +5,7 @@ use multi_codec::Codec;
 use multi_util::Varuint;
 use zeroize::Zeroizing;
 
-use crate::kdf::SALT_LENGTH;
+use crate::kdf::{KDF_ROUNDS_FLOOR, SALT_LENGTH};
 
 pub(crate) struct View<'a> {
     mk: &'a Multikey,
@@ -46,11 +46,24 @@ impl<'a> KdfView for View<'a> {
             cattr.key_length()?
         };
 
+        // MK-06: the rounds attribute carries a floor. A derive under the
+        // floor is a cost an offline search of the passphrase pays
+        // trivially, so the derive refuses the attribute instead of
+        // producing key material at that cost.
+        if rounds < KDF_ROUNDS_FLOOR {
+            return Err(KdfError::RoundsTooLow(rounds).into());
+        }
+
         // heap allocate a buffer to receive the derived key
         let mut key: Zeroizing<Vec<u8>> = vec![0; key_length].into();
 
+        // MK-06: the u32 bound, checked. The former truncate cast wrapped a
+        // rounds attribute above the bound into 1 affordable round and
+        // derived at that cost; the checked conversion refuses instead.
+        let rounds32 = u32::try_from(rounds).map_err(|_| KdfError::RoundsTooLarge(rounds))?;
+
         // derive the key
-        bcrypt_pbkdf::bcrypt_pbkdf(passphrase, &salt, rounds as u32, key.as_mut_slice())
+        bcrypt_pbkdf::bcrypt_pbkdf(passphrase, &salt, rounds32, key.as_mut_slice())
             .map_err(KdfError::Bcrypt)?;
 
         // prepare the attributes
@@ -144,11 +157,11 @@ mod tests {
 
     /// the derive of a rounds attribute above the u32 bound rejects: the
     /// truncate cast wraps such a value into 1 round and derives at the
-    /// cheapest possible cost instead of refusing
+    /// cheapest possible cost instead of refusing (2^32 + 1 wraps to 1)
     #[test]
     fn test_derive_rejects_rounds_above_the_u32_bound() {
         let ciphermk = cipher_mk();
-        let kdfmk = kdf_mk(u32::MAX as usize + 1);
+        let kdfmk = kdf_mk(4_294_967_297usize);
         let kdf = ViewBuilder::new(&ciphermk)
             .kdf(&kdfmk)
             .build()
