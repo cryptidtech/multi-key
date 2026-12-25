@@ -3757,9 +3757,29 @@ mod tests {
     fn test_signature_codec_maps_signing_codecs() {
         let mut rng = rand::rng();
 
-        // classical schemes and RSA key generation
+        // classical schemes and RSA key generation. The list rows gate on the
+        // `pqc` profile only, while every row mints only under its own
+        // key-generation feature in new_from_random_bytes, so the loop skips
+        // the rows whose feature this build lacks: a feature-poor build
+        // (std,serde,multiformats,chacha20) would otherwise mint
+        // Codec::Ed25519Priv with `curve25519` off and panic on the unwrap.
         #[cfg(not(feature = "pqc"))]
         for codec in KEY_CODECS.iter().copied().chain(RSA_KEY_CODECS) {
+            let mints = match codec {
+                Codec::Ed25519Priv => cfg!(feature = "curve25519"),
+                Codec::Secp256K1Priv => cfg!(feature = "secp256k1"),
+                Codec::Bls12381G1Priv | Codec::Bls12381G2Priv => cfg!(feature = "bls12-381"),
+                Codec::P256Priv => cfg!(feature = "p256"),
+                Codec::P384Priv => cfg!(feature = "p384"),
+                Codec::P521Priv => cfg!(feature = "p521"),
+                Codec::Rsa2048Priv | Codec::Rsa3072Priv | Codec::Rsa4096Priv => {
+                    cfg!(feature = "rsa")
+                }
+                _ => false,
+            };
+            if !mints {
+                continue;
+            }
             let mk = Builder::new_from_random_bytes(codec, &mut rng)
                 .unwrap()
                 .try_build()
