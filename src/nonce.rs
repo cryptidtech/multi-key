@@ -187,7 +187,9 @@ mod tests {
             nonce: vec![9u8; 200],
         };
         let mut want: Vec<u8> = crate::payload::codec_body(SIGIL);
-        want.extend(Vec::<u8>::from(Varbytes::new(n.nonce.clone())));
+        want.extend(Vec::<u8>::from(
+            Varbytes::try_new(n.nonce.clone()).expect("the nonce is within the default cap"),
+        ));
         assert_eq!(Vec::<u8>::from(&n), want);
     }
     #[cfg(all(feature = "curve25519", not(feature = "pqc")))]

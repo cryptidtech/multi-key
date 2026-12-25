@@ -52,7 +52,7 @@ fn test_serde_macros() {
         .unwrap();
     let skh = {
         let fv = ViewBuilder::new(&sk).fingerprint().build().unwrap();
-        EncodedMultihash::new(Base::Base58Btc, fv.fingerprint(Codec::Blake2S256).unwrap())
+        EncodedMultihash::new(Base::Base58Btc, fv.fingerprint(Codec::Blake2S256).unwrap()).unwrap()
     };
     let pk = {
         let cv = ViewBuilder::new(&sk).conv().build().unwrap();
@@ -60,7 +60,7 @@ fn test_serde_macros() {
     };
     let pkh = {
         let fv = ViewBuilder::new(&sk).fingerprint().build().unwrap();
-        EncodedMultihash::new(Base::Base58Btc, fv.fingerprint(Codec::Blake2S256).unwrap())
+        EncodedMultihash::new(Base::Base58Btc, fv.fingerprint(Codec::Blake2S256).unwrap()).unwrap()
     };
 
     let mut w1 = Wrapper::default();

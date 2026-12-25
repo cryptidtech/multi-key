@@ -390,8 +390,9 @@ mod tests {
     fn test_encrypt_decrypt_roundtrip() {
         let key = generate_meta_key();
         let meta = ThresholdMetadata::new(3, 5);
-        let (ct, info) = encrypt_threshold_meta(&meta, &key).unwrap();
-        let decrypted = decrypt_threshold_meta(&ct, &info, &key).unwrap();
+        let aad: &[u8] = &[];
+        let (ct, info) = encrypt_threshold_meta(&meta, &key, aad).unwrap();
+        let decrypted = decrypt_threshold_meta(&ct, &info, &key, aad).unwrap();
         assert_eq!(meta, decrypted);
     }
 
@@ -401,8 +402,9 @@ mod tests {
         let key1 = generate_meta_key();
         let key2 = generate_meta_key();
         let meta = ThresholdMetadata::new(3, 5);
-        let (ct, info) = encrypt_threshold_meta(&meta, &key1).unwrap();
-        assert!(decrypt_threshold_meta(&ct, &info, &key2).is_err());
+        let aad: &[u8] = &[];
+        let (ct, info) = encrypt_threshold_meta(&meta, &key1, aad).unwrap();
+        assert!(decrypt_threshold_meta(&ct, &info, &key2, aad).is_err());
     }
 
     #[cfg(feature = "chacha20")]
@@ -410,9 +412,10 @@ mod tests {
     fn test_encrypt_decrypt_tampered() {
         let key = generate_meta_key();
         let meta = ThresholdMetadata::new(3, 5);
-        let (mut ct, info) = encrypt_threshold_meta(&meta, &key).unwrap();
+        let aad: &[u8] = &[];
+        let (mut ct, info) = encrypt_threshold_meta(&meta, &key, aad).unwrap();
         ct[0] ^= 0xFF;
-        assert!(decrypt_threshold_meta(&ct, &info, &key).is_err());
+        assert!(decrypt_threshold_meta(&ct, &info, &key, aad).is_err());
     }
 
     #[cfg(feature = "bls12-381")]

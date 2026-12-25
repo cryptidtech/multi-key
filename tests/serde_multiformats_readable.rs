@@ -366,7 +366,7 @@ fn test_encoded_public_key() {
     };
 
     // try to get the associated public key
-    let mk1 = BaseEncoded::new(Base::Base58Btc, pk);
+    let mk1 = BaseEncoded::new(Base::Base58Btc, pk).unwrap();
     let mk2 = EncodedMultikey::try_from(mk1.to_string().as_str()).unwrap();
 
     assert_eq!(mk1, mk2);
@@ -436,7 +436,7 @@ fn test_null_multikey_serde_readable() {
 
 #[test]
 fn test_encoded_null_multikey_serde_readable() {
-    let mk: EncodedMultikey = Multikey::null().into();
+    let mk: EncodedMultikey = EncodedMultikey::new(Base::Base16Lower, Multikey::null()).unwrap();
     assert_tokens(&mk.readable(), &[Token::Str("fba24000000")]);
 }
 
@@ -459,7 +459,8 @@ fn test_null_nonce_serde_readable() {
 
 #[test]
 fn test_encoded_null_nonce_serde_readable() {
-    let n: nonce::EncodedNonce = nonce::Nonce::null().into();
+    let n: nonce::EncodedNonce =
+        nonce::EncodedNonce::new(Base::Base16Lower, nonce::Nonce::null()).unwrap();
     assert_tokens(&n.readable(), &[Token::Str("fbb2400")]);
 }
 

@@ -2591,11 +2591,15 @@ mod tests {
             .unwrap();
         let mut want: Vec<u8> = crate::payload::codec_body(SIGIL);
         want.extend(crate::payload::codec_body(mk.codec));
-        want.extend(Vec::<u8>::from(Varbytes::new(comment.into_bytes())));
+        want.extend(Vec::<u8>::from(
+            Varbytes::try_new(comment.into_bytes()).expect("the comment is within the default cap"),
+        ));
         want.extend(Vec::<u8>::from(Varuint(mk.attributes.len())));
         for (id, attr) in &mk.attributes {
             want.extend(Vec::<u8>::from(*id));
-            want.extend(Vec::<u8>::from(Varbytes::new(attr.to_vec())));
+            want.extend(Vec::<u8>::from(
+                Varbytes::try_new(attr.to_vec()).expect("the attribute is within the default cap"),
+            ));
         }
         assert_eq!(Vec::<u8>::from(&mk), want);
         assert_eq!(Multikey::try_from(want.as_slice()).unwrap(), mk);
@@ -2631,7 +2635,11 @@ mod tests {
             let (vpk, epk) = {
                 let conv = ViewBuilder::new(&mk).conv().build().unwrap();
                 let pk = conv.to_public_key().unwrap();
-                (Vec::<u8>::from(&pk), EncodedMultikey::from(pk))
+                (
+                    Vec::<u8>::from(&pk),
+                    EncodedMultikey::new(Base::Base16Lower, pk)
+                        .expect("Base16Lower is representable"),
+                )
             };
             println!("encoded pubkey: {}: {}", codec, epk);
             println!("encoded pubkey v: {}: {}", codec, hex::encode(vpk));
@@ -2640,7 +2648,11 @@ mod tests {
                 codec,
                 hex::encode(Vec::<u8>::from(&mk))
             );
-            println!("encoded privkey: {}: {}", codec, EncodedMultikey::from(mk));
+            println!(
+                "encoded privkey: {}: {}",
+                codec,
+                EncodedMultikey::new(Base::Base16Lower, mk).expect("Base16Lower is representable")
+            );
         }
     }
 
@@ -2743,7 +2755,11 @@ mod tests {
             let (vpk, epk) = {
                 let conv = ViewBuilder::new(&mk).conv().build().unwrap();
                 let pk = conv.to_public_key().unwrap();
-                (Vec::<u8>::from(&pk), EncodedMultikey::from(pk))
+                (
+                    Vec::<u8>::from(&pk),
+                    EncodedMultikey::new(Base::Base16Lower, pk)
+                        .expect("Base16Lower is representable"),
+                )
             };
             println!("encoded pubkey: {}: {}", codec, epk);
             println!("encoded pubkey v: {}: {}", codec, hex::encode(vpk));
@@ -2752,7 +2768,11 @@ mod tests {
                 codec,
                 hex::encode(Vec::<u8>::from(&mk))
             );
-            println!("encoded privkey: {}: {}", codec, EncodedMultikey::from(mk));
+            println!(
+                "encoded privkey: {}: {}",
+                codec,
+                EncodedMultikey::new(Base::Base16Lower, mk).expect("Base16Lower is representable")
+            );
         }
     }
 
@@ -2876,7 +2896,11 @@ mod tests {
             let (vpk, epk) = {
                 let conv = ViewBuilder::new(&mk).conv().build().unwrap();
                 let pk = conv.to_public_key().unwrap();
-                (Vec::<u8>::from(&pk), EncodedMultikey::from(pk))
+                (
+                    Vec::<u8>::from(&pk),
+                    EncodedMultikey::new(Base::Base16Lower, pk)
+                        .expect("Base16Lower is representable"),
+                )
             };
             println!("encoded pubkey: {}: {}", codec, epk);
             println!("encoded pubkey v: {}: {}", codec, hex::encode(vpk));
@@ -2885,7 +2909,11 @@ mod tests {
                 codec,
                 hex::encode(Vec::<u8>::from(&mk))
             );
-            println!("encoded privkey: {}: {}", codec, EncodedMultikey::from(mk));
+            println!(
+                "encoded privkey: {}: {}",
+                codec,
+                EncodedMultikey::new(Base::Base16Lower, mk).expect("Base16Lower is representable")
+            );
         }
     }
 
@@ -3235,7 +3263,8 @@ mod tests {
         bad.extend(sigil_bytes); // sigil
         let codec_bytes: Vec<u8> = crate::payload::codec_body(Codec::Ed25519Priv);
         bad.extend(codec_bytes); // codec
-        let msg = Varbytes::new(Vec::new());
+        let msg =
+            Varbytes::try_new(Vec::new()).expect("the empty vector is within the default cap");
         bad.extend(msg.encode_into()); // empty comment
         bad.extend(Varuint(MAX_ATTRIBUTES + 1).encode_into()); // too many attrs
 
@@ -3377,7 +3406,11 @@ mod tests {
                 let (vpk, epk) = {
                     let conv = ViewBuilder::new(&mk).conv().build().unwrap();
                     let pk = conv.to_public_key().unwrap();
-                    (Vec::<u8>::from(&pk), EncodedMultikey::from(pk))
+                    (
+                        Vec::<u8>::from(&pk),
+                        EncodedMultikey::new(Base::Base16Lower, pk)
+                            .expect("Base16Lower is representable"),
+                    )
                 };
                 println!("encoded pubkey: {}: {}", codec, epk);
                 println!("encoded pubkey v: {}: {}", codec, hex::encode(vpk));
@@ -3386,7 +3419,12 @@ mod tests {
                     codec,
                     hex::encode(Vec::<u8>::from(&mk))
                 );
-                println!("encoded privkey: {}: {}", codec, EncodedMultikey::from(mk));
+                println!(
+                    "encoded privkey: {}: {}",
+                    codec,
+                    EncodedMultikey::new(Base::Base16Lower, mk)
+                        .expect("Base16Lower is representable")
+                );
             }
         }
         #[test]

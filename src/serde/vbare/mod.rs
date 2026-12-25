@@ -558,7 +558,7 @@ fn rejection(message: &str) -> WireError {
 /// The sealed bytes of a [`Multikey`], exactly as the binary serde form
 /// writes them
 #[cfg(feature = "serde")]
-pub(crate) fn to_wire(value: &Multikey) -> Vec<u8> {
+pub(crate) fn to_wire(value: &Multikey) -> Result<Vec<u8>, WireError> {
     VbareValue::seal(value)
 }
 
@@ -576,7 +576,7 @@ pub(crate) fn from_wire(bytes: &[u8]) -> Result<Multikey, crate::Error> {
 /// The sealed bytes of a [`Nonce`], exactly as the binary serde form writes
 /// them
 #[cfg(feature = "serde")]
-pub(crate) fn to_wire_nonce(value: &Nonce) -> Vec<u8> {
+pub(crate) fn to_wire_nonce(value: &Nonce) -> Result<Vec<u8>, WireError> {
     VbareValue::seal(value)
 }
 
@@ -592,14 +592,14 @@ pub(crate) fn from_wire_nonce(bytes: &[u8]) -> Result<Nonce, crate::Error> {
 }
 
 impl VbareValue for Multikey {
-    fn seal(&self) -> Vec<u8> {
+    fn seal(&self) -> Result<Vec<u8>, WireError> {
         let value = wire_body::multikey(self);
         let mut sealed = Vec::with_capacity(MultikeyVersioned::sealed_len(&value));
         sealed.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
         // The encoding of every field of the schema cannot fail, so the
         // seal at the newest schema version cannot fail with it.
         <multikey_v1::MultikeyWire as Wire>::encode(&value, &mut sealed);
-        sealed
+        Ok(sealed)
     }
 
     /// Opens the sealed VBARE bytes of a `Multikey`
@@ -619,12 +619,12 @@ impl VbareValue for Multikey {
 }
 
 impl VbareValue for Nonce {
-    fn seal(&self) -> Vec<u8> {
+    fn seal(&self) -> Result<Vec<u8>, WireError> {
         let value = wire_body::nonce(self);
         let mut sealed = Vec::with_capacity(NonceVersioned::sealed_len(&value));
         sealed.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
         <nonce_v1::NonceWire as Wire>::encode(&value, &mut sealed);
-        sealed
+        Ok(sealed)
     }
 
     /// Opens the sealed VBARE bytes of a `Nonce`
@@ -644,12 +644,12 @@ impl VbareValue for Nonce {
 /// VBARE form
 #[cfg(feature = "threshold")]
 impl VbareValue for ThresholdParticipant {
-    fn seal(&self) -> Vec<u8> {
+    fn seal(&self) -> Result<Vec<u8>, WireError> {
         let value = wire_body::threshold_participant(self);
         let mut sealed = Vec::with_capacity(ThresholdParticipantVersioned::sealed_len(&value));
         sealed.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
         <threshold_participant_v1::ThresholdParticipantWire as Wire>::encode(&value, &mut sealed);
-        sealed
+        Ok(sealed)
     }
 
     /// Opens the sealed VBARE bytes of a threshold marker participant value
@@ -717,12 +717,12 @@ pub fn open_participants(
 /// for the gf256 scheme.
 #[cfg(feature = "threshold")]
 impl VbareValue for Scheme {
-    fn seal(&self) -> Vec<u8> {
+    fn seal(&self) -> Result<Vec<u8>, WireError> {
         let value = wire_body::scheme(*self);
         let mut sealed = Vec::with_capacity(SchemeVersioned::sealed_len(&value));
         sealed.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
         <keysplit_scheme_v1::SchemeWire as Wire>::encode(&value, &mut sealed);
-        sealed
+        Ok(sealed)
     }
 
     /// Opens the sealed VBARE bytes of a share scheme tag
@@ -740,12 +740,12 @@ impl VbareValue for Scheme {
 /// The sealed VBARE form of the Feldman dual of a seed-based key-split share
 #[cfg(feature = "threshold")]
 impl VbareValue for DualPayload {
-    fn seal(&self) -> Vec<u8> {
+    fn seal(&self) -> Result<Vec<u8>, WireError> {
         let value = wire_body::dual_payload(self);
         let mut sealed = Vec::with_capacity(DualPayloadVersioned::sealed_len(&value));
         sealed.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
         <keysplit_dual_payload_v1::DualPayloadWire as Wire>::encode(&value, &mut sealed);
-        sealed
+        Ok(sealed)
     }
 
     /// Opens the sealed VBARE bytes of a Feldman dual payload
@@ -763,12 +763,12 @@ impl VbareValue for DualPayload {
 /// The sealed VBARE form of the payload of a key-split share
 #[cfg(feature = "threshold")]
 impl VbareValue for SharePayload {
-    fn seal(&self) -> Vec<u8> {
+    fn seal(&self) -> Result<Vec<u8>, WireError> {
         let value = wire_body::share_payload(self);
         let mut sealed = Vec::with_capacity(SharePayloadVersioned::sealed_len(&value));
         sealed.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
         <keysplit_share_payload_v1::SharePayloadWire as Wire>::encode(&value, &mut sealed);
-        sealed
+        Ok(sealed)
     }
 
     /// Opens the sealed VBARE bytes of a key-split share payload
@@ -795,12 +795,12 @@ impl VbareValue for SharePayload {
 /// unpacked form inside every outer wire form.
 #[cfg(feature = "bls12-381")]
 impl VbareValue for ThresholdData {
-    fn seal(&self) -> Vec<u8> {
+    fn seal(&self) -> Result<Vec<u8>, WireError> {
         let value = wire_body::threshold_data(self);
         let mut sealed = Vec::with_capacity(ThresholdDataVersioned::sealed_len(&value));
         sealed.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
         <bls12_381_key_threshold_data_v1::ThresholdDataWire as Wire>::encode(&value, &mut sealed);
-        sealed
+        Ok(sealed)
     }
 
     /// Opens the sealed VBARE bytes of a threshold share collection

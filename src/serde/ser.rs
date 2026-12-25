@@ -26,7 +26,13 @@ impl ser::Serialize for Nonce {
             )?;
             ss.end()
         } else {
-            serializer.serialize_bytes(super::wire::to_wire_nonce(self).as_slice())
+            #[cfg(feature = "vbare")]
+            let w: Zeroizing<Vec<u8>> = Zeroizing::new(
+                super::wire::to_wire_nonce(self).map_err(|e| ser::Error::custom(e.to_string()))?,
+            );
+            #[cfg(not(feature = "vbare"))]
+            let w: Zeroizing<Vec<u8>> = Zeroizing::new(super::wire::to_wire_nonce(self));
+            serializer.serialize_bytes(w.as_slice())
         }
     }
 }
@@ -71,7 +77,13 @@ impl ser::Serialize for Multikey {
             ss.end()
         } else {
             // the encoding carries secret key bytes, so wipe it when done
-            let v = Zeroizing::new(super::wire::to_wire(self));
+            // the encoding carries secret key bytes, so wipe it when done
+            #[cfg(feature = "vbare")]
+            let v: Zeroizing<Vec<u8>> = Zeroizing::new(
+                super::wire::to_wire(self).map_err(|e| ser::Error::custom(e.to_string()))?,
+            );
+            #[cfg(not(feature = "vbare"))]
+            let v: Zeroizing<Vec<u8>> = Zeroizing::new(super::wire::to_wire(self));
             serializer.serialize_bytes(v.as_slice())
         }
     }
