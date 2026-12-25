@@ -1200,8 +1200,8 @@ impl Builder {
                 | Codec::LamportBlake3512Priv
                 | Codec::LamportShake128Priv
                 | Codec::LamportShake256Priv,
-                _,
-            ) => lamport::generate_private_key(codec)?.to_vec(),
+                rng,
+            ) => lamport::generate_private_key(codec, rng)?.to_vec(),
             #[cfg(feature = "lamport")]
             (
                 Codec::LamportMerkleSha3256Priv
@@ -1216,13 +1216,13 @@ impl Builder {
                 | Codec::LamportMerkleBlake3512Priv
                 | Codec::LamportMerkleShake128Priv
                 | Codec::LamportMerkleShake256Priv,
-                _,
-            ) => lamport_merkle::generate_private_key_with_depth(codec, 1, &mut rand::rng())?
-                .to_vec(),
+                rng,
+            ) => lamport_merkle::generate_private_key_with_depth(codec, 1, rng)?.to_vec(),
             #[cfg(feature = "xmss")]
-            (Codec::XmssSha210256Priv | Codec::XmssSha216256Priv | Codec::XmssSha220256Priv, _) => {
-                xmss::generate_private_key(codec)?.to_vec()
-            }
+            (
+                Codec::XmssSha210256Priv | Codec::XmssSha216256Priv | Codec::XmssSha220256Priv,
+                rng,
+            ) => xmss::generate_private_key(codec, rng)?.to_vec(),
             // `Err(..)?` rather than `return Err(..)`: when no key feature is
             // enabled this is the only arm, and a diverging `return` would
             // make everything after the match unreachable

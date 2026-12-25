@@ -27,6 +27,7 @@ use multi_codec::Codec;
 use multi_hash::{Multihash, mh};
 use multi_sig::{ViewBuilder, ms};
 use multi_util::CodecInfo;
+use rand_core::CryptoRng;
 use zeroize::Zeroizing;
 
 // ---- Inlined bs-xmss wrapper logic ----
@@ -37,6 +38,7 @@ mod xmss_wrapper {
         DetachedSignature, KeyPair, SigningKey, VerifyingKey, XmssParameter, XmssSha2_10_256,
         XmssSha2_16_256, XmssSha2_20_256,
     };
+    use rand_core::CryptoRng;
 
     const XMSS_OID_LEN: usize = 4;
     const XMSS_INDEX_LEN: usize = 4;
@@ -57,8 +59,10 @@ mod xmss_wrapper {
         Ok(u32::from_be_bytes(idx))
     }
 
-    fn keypair<P: XmssParameter>() -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), String> {
-        let mut kp = KeyPair::<P>::generate(&mut rand::rng()).map_err(|e| e.to_string())?;
+    fn keypair<P: XmssParameter>(
+        rng: &mut impl CryptoRng,
+    ) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), String> {
+        let mut kp = KeyPair::<P>::generate(rng).map_err(|e| e.to_string())?;
         let pk = kp.verifying_key().as_ref().to_vec();
         let sk = Zeroizing::new(kp.signing_key().as_ref().to_vec());
         Ok((pk, sk))
@@ -95,8 +99,8 @@ mod xmss_wrapper {
 
     macro_rules! param_api {
         ($param:ty, $kp:ident, $sign:ident, $verify:ident, $pfp:ident) => {
-            pub fn $kp() -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), String> {
-                keypair::<$param>()
+            pub fn $kp(rng: &mut impl CryptoRng) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), String> {
+                keypair::<$param>(rng)
             }
             pub fn $sign(s: &[u8], m: &[u8]) -> Result<XmssSignature, String> {
                 sign::<$param>(s, m)
@@ -179,11 +183,11 @@ fn public_from_private(codec: Codec, secret_bytes: &[u8]) -> Result<Vec<u8>, Err
     .map_err(|e| ConversionsError::SecretKeyFailure(e).into())
 }
 
-fn keypair(codec: Codec) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Error> {
+fn keypair(codec: Codec, rng: &mut impl CryptoRng) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Error> {
     match codec {
-        Codec::XmssSha210256Priv => xmss_wrapper::keypair_10(),
-        Codec::XmssSha216256Priv => xmss_wrapper::keypair_16(),
-        Codec::XmssSha220256Priv => xmss_wrapper::keypair_20(),
+        Codec::XmssSha210256Priv => xmss_wrapper::keypair_10(rng),
+        Codec::XmssSha216256Priv => xmss_wrapper::keypair_16(rng),
+        Codec::XmssSha220256Priv => xmss_wrapper::keypair_20(rng),
         _ => {
             return Err(
                 ConversionsError::SecretKeyFailure("not an XMSS private key".into()).into(),
@@ -414,8 +418,11 @@ impl<'a> VerifyView for View<'a> {
     }
 }
 
-pub(crate) fn generate_private_key(codec: Codec) -> Result<Zeroizing<Vec<u8>>, Error> {
-    let (_pk, sk) = keypair(codec)?;
+pub(crate) fn generate_private_key(
+    codec: Codec,
+    rng: &mut impl CryptoRng,
+) -> Result<Zeroizing<Vec<u8>>, Error> {
+    let (_pk, sk) = keypair(codec, rng)?;
     Ok(sk)
 }
 

@@ -83,8 +83,8 @@ mod lamport_wrapper {
     };
     use rand_core::CryptoRng;
 
-    pub fn keypair<T: LamportDigest>() -> (Vec<u8>, Zeroizing<Vec<u8>>) {
-        let (sk, pk) = generate_keys::<T, _>(rand::rng());
+    pub fn keypair<T: LamportDigest>(rng: &mut impl CryptoRng) -> (Vec<u8>, Zeroizing<Vec<u8>>) {
+        let (sk, pk) = generate_keys::<T, _>(&mut *rng);
         (pk.to_bytes(), Zeroizing::new(sk.to_bytes()))
     }
 
@@ -162,8 +162,8 @@ mod lamport_wrapper {
 
     macro_rules! variant {
         ($digest:ty, $kp:ident, $pfp:ident, $verify:ident, $split:ident) => {
-            pub fn $kp() -> (Vec<u8>, Zeroizing<Vec<u8>>) {
-                keypair::<$digest>()
+            pub fn $kp(rng: &mut impl CryptoRng) -> (Vec<u8>, Zeroizing<Vec<u8>>) {
+                keypair::<$digest>(rng)
             }
             pub fn $pfp(s: &[u8]) -> Result<Vec<u8>, String> {
                 public_from_private::<$digest>(s)
@@ -363,20 +363,20 @@ fn public_from_private(codec: Codec, secret: &[u8]) -> Result<Vec<u8>, Error> {
     .map_err(|e| ConversionsError::SecretKeyFailure(e).into())
 }
 
-fn keypair(codec: Codec) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Error> {
+fn keypair(codec: Codec, rng: &mut impl CryptoRng) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Error> {
     match codec {
-        Codec::LamportSha3256Priv => Ok(lamport_wrapper::keypair_256()),
-        Codec::LamportSha3384Priv => Ok(lamport_wrapper::keypair_384()),
-        Codec::LamportSha3512Priv => Ok(lamport_wrapper::keypair_512()),
-        Codec::LamportSha2256Priv => Ok(lamport_wrapper::keypair_sha2_256()),
-        Codec::LamportSha2384Priv => Ok(lamport_wrapper::keypair_sha2_384()),
-        Codec::LamportSha2512Priv => Ok(lamport_wrapper::keypair_sha2_512()),
-        Codec::LamportBlake2B512Priv => Ok(lamport_wrapper::keypair_blake2b_512()),
-        Codec::LamportBlake2S256Priv => Ok(lamport_wrapper::keypair_blake2s_256()),
-        Codec::LamportBlake3256Priv => Ok(lamport_wrapper::keypair_blake3_256()),
-        Codec::LamportBlake3512Priv => Ok(lamport_wrapper::keypair_blake3_512()),
-        Codec::LamportShake128Priv => Ok(lamport_wrapper::keypair_shake_128()),
-        Codec::LamportShake256Priv => Ok(lamport_wrapper::keypair_shake_256()),
+        Codec::LamportSha3256Priv => Ok(lamport_wrapper::keypair_256(rng)),
+        Codec::LamportSha3384Priv => Ok(lamport_wrapper::keypair_384(rng)),
+        Codec::LamportSha3512Priv => Ok(lamport_wrapper::keypair_512(rng)),
+        Codec::LamportSha2256Priv => Ok(lamport_wrapper::keypair_sha2_256(rng)),
+        Codec::LamportSha2384Priv => Ok(lamport_wrapper::keypair_sha2_384(rng)),
+        Codec::LamportSha2512Priv => Ok(lamport_wrapper::keypair_sha2_512(rng)),
+        Codec::LamportBlake2B512Priv => Ok(lamport_wrapper::keypair_blake2b_512(rng)),
+        Codec::LamportBlake2S256Priv => Ok(lamport_wrapper::keypair_blake2s_256(rng)),
+        Codec::LamportBlake3256Priv => Ok(lamport_wrapper::keypair_blake3_256(rng)),
+        Codec::LamportBlake3512Priv => Ok(lamport_wrapper::keypair_blake3_512(rng)),
+        Codec::LamportShake128Priv => Ok(lamport_wrapper::keypair_shake_128(rng)),
+        Codec::LamportShake256Priv => Ok(lamport_wrapper::keypair_shake_256(rng)),
         _ => Err(ConversionsError::SecretKeyFailure("not a Lamport private key".into()).into()),
     }
 }
@@ -887,8 +887,11 @@ impl<'a> ThresholdView for View<'a> {
     }
 }
 
-pub(crate) fn generate_private_key(codec: Codec) -> Result<Zeroizing<Vec<u8>>, Error> {
-    let (_pk, sk) = keypair(codec)?;
+pub(crate) fn generate_private_key(
+    codec: Codec,
+    rng: &mut impl CryptoRng,
+) -> Result<Zeroizing<Vec<u8>>, Error> {
+    let (_pk, sk) = keypair(codec, rng)?;
     Ok(sk)
 }
 
@@ -1176,6 +1179,36 @@ mod tests {
         assert!(
             wa == wb,
             "identically-seeded merkle-lamport keygen must mint one key \
+             ({} vs {} bytes)",
+            wa.len(),
+            wb.len()
+        );
+    }
+
+    /// MK-11, XMSS probe: the stateful keygen arm ignores the caller rng
+    /// exactly like the plain arm — KeyPair::generate draws the thread rng.
+    /// Merging both mints into one assert keeps the (slow) second mint on
+    /// the seeded path only after a first failure would have sunk the test.
+    #[cfg(all(feature = "xmss", not(feature = "pqc")))]
+    #[test]
+    fn test_keygen_honors_a_seeded_rng_xmss() {
+        use rand::SeedableRng;
+
+        let mut a = rand::rngs::StdRng::seed_from_u64(7);
+        let mut b = rand::rngs::StdRng::seed_from_u64(7);
+        let ka = MkBuilder::new_from_random_bytes(Codec::XmssSha210256Priv, &mut a)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let kb = MkBuilder::new_from_random_bytes(Codec::XmssSha210256Priv, &mut b)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let wa = Vec::<u8>::from(&ka);
+        let wb = Vec::<u8>::from(&kb);
+        assert!(
+            wa == wb,
+            "identically-seeded XMSS-SHA2_10_256 keygen must mint one key \
              ({} vs {} bytes)",
             wa.len(),
             wb.len()

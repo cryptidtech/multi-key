@@ -1121,10 +1121,6 @@ fn signing_key_material_size_for(codec: Codec) -> Result<usize, Error> {
 /// plain `Builder::new_from_random_bytes` path stamps depth inline; kept for
 /// symmetry with the other view helpers).
 #[allow(dead_code)]
-pub(crate) fn generate_private_key(codec: Codec) -> Result<Zeroizing<Vec<u8>>, Error> {
-    generate_private_key_with_depth(codec, 1, &mut rand::rng())
-}
-
 /// Generate a merkle-Lamport private key of the given depth (1..=3).
 ///
 /// The tree mint draws its entropy from `rng`.
