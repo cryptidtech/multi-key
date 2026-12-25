@@ -201,6 +201,24 @@ impl ConstantTimeEq for SharePayload {
     /// compared in a security-sensitive context. The body carries the
     /// same bytes both wire forms of the crate seal, so comparing the
     /// bodies is comparing the payloads.
+    ///
+    /// # The compare and clone contract of a share payload
+    ///
+    /// Compare two payloads only through this impl — the type carries no
+    /// [`PartialEq`] to short-circuit on, and the crate compares its whole
+    /// keys the same way (the [`ConstantTimeEq`] impl of
+    /// [`Multikey`](crate::Multikey), R7). The fields this impl reaches sit
+    /// in [`Zeroizing`] buffers, but the *comment* metadata of the wrapped
+    /// key kind is a plain `String` the crate does not zeroize on drop
+    /// (see the `Multikey::comment` docs, audit R6): a caller that puts
+    /// sensitive material there zeroizes it before it leaves scope.
+    ///
+    /// [`Clone`] copies the secret bytes into fresh [`Zeroizing`] buffers
+    /// and wipes them on its own drop, so a clone is an independent key
+    /// with its own lifetime: keep it, compare it with this impl, or drop
+    /// it — but never assume the wipe of the original covers the copy.
+    /// The Debug of the type prints field lengths, never bytes, so logs
+    /// stay free of the material as well (MK-16).
     fn ct_eq(&self, other: &Self) -> Choice {
         let a = Zeroizing::new(share_payload_body(self));
         let b = Zeroizing::new(share_payload_body(other));
