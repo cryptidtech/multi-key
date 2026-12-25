@@ -176,11 +176,12 @@ impl<'a> ConvView for View<'a> {
         };
 
         // build an Ed25519 signing key so that we can derive the verifying key
-        let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice()[..SECRET_KEY_LENGTH]
-            .try_into()
-            .map_err(|_| {
-                ConversionsError::SecretKeyFailure("failed to get secret key bytes".to_string())
-            })?;
+        let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice().try_into().map_err(|_| {
+            ConversionsError::SecretKeyFailure(format!(
+                "short or overlong Ed25519 secret key: expected {SECRET_KEY_LENGTH} bytes, got {}",
+                secret_bytes.len()
+            ))
+        })?;
         let secret_key = SigningKey::from_bytes(&bytes);
         // get the public key and build a Multikey out of it
         let public_key = secret_key.verifying_key();
@@ -201,10 +202,11 @@ impl<'a> ConvView for View<'a> {
         };
 
         // get the key bytes in a fix length slice
-        let bytes: [u8; PUBLIC_KEY_LENGTH] = key_bytes.as_slice()[..PUBLIC_KEY_LENGTH]
-            .try_into()
-            .map_err(|_| {
-            ConversionsError::PublicKeyFailure("failed to get key bytes".to_string())
+        let bytes: [u8; PUBLIC_KEY_LENGTH] = key_bytes.as_slice().try_into().map_err(|_| {
+            ConversionsError::PublicKeyFailure(format!(
+                "short or overlong Ed25519 public key: expected {PUBLIC_KEY_LENGTH} bytes, got {}",
+                key_bytes.len()
+            ))
         })?;
 
         Ok(ssh_key::PublicKey::new(
@@ -222,19 +224,22 @@ impl<'a> ConvView for View<'a> {
         };
 
         // build an Ed25519 signing key so that we can derive the verifying key
-        let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice()[..SECRET_KEY_LENGTH]
-            .try_into()
-            .map_err(|_| {
-                ConversionsError::SecretKeyFailure("failed to get secret key bytes".to_string())
-            })?;
+        let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice().try_into().map_err(|_| {
+            ConversionsError::SecretKeyFailure(format!(
+                "short or overlong Ed25519 secret key: expected {SECRET_KEY_LENGTH} bytes, got {}",
+                secret_bytes.len()
+            ))
+        })?;
 
         let pk = self.to_public_key()?;
         let data = dispatch_data_view(&pk)?;
-        let public_bytes: [u8; PUBLIC_KEY_LENGTH] = data.key_bytes()?.as_slice()
-            [..PUBLIC_KEY_LENGTH]
-            .try_into()
-            .map_err(|_| {
-                ConversionsError::PublicKeyFailure("failed to get public key bytes".to_string())
+        let public_raw = data.key_bytes()?;
+        let public_bytes: [u8; PUBLIC_KEY_LENGTH] =
+            public_raw.as_slice().try_into().map_err(|_| {
+                ConversionsError::PublicKeyFailure(format!(
+                    "short or overlong Ed25519 public key: expected {PUBLIC_KEY_LENGTH} bytes, got {}",
+                    public_raw.len()
+                ))
             })?;
 
         Ok(ssh_key::PrivateKey::new(
@@ -265,10 +270,12 @@ impl<'a> SignView for View<'a> {
 
         let secret_key = {
             // build an Ed25519 signing key so that we can derive the verifying key
-            let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice()[..SECRET_KEY_LENGTH]
-                .try_into()
-                .map_err(|_| {
-                    ConversionsError::SecretKeyFailure("failed to get secret key bytes".to_string())
+            let bytes: [u8; SECRET_KEY_LENGTH] =
+                secret_bytes.as_slice().try_into().map_err(|_| {
+                    ConversionsError::SecretKeyFailure(format!(
+                        "short or overlong Ed25519 secret key: expected {SECRET_KEY_LENGTH} bytes, got {}",
+                        secret_bytes.len()
+                    ))
                 })?;
 
             SigningKey::from_bytes(&bytes)
@@ -300,10 +307,11 @@ impl<'a> VerifyView for View<'a> {
         };
 
         // build an Ed25519 verifying key so that we can derive the verifying key
-        let bytes: [u8; PUBLIC_KEY_LENGTH] = key_bytes.as_slice()[..PUBLIC_KEY_LENGTH]
-            .try_into()
-            .map_err(|_| {
-            ConversionsError::PublicKeyFailure("failed to get public key bytes".to_string())
+        let bytes: [u8; PUBLIC_KEY_LENGTH] = key_bytes.as_slice().try_into().map_err(|_| {
+            ConversionsError::PublicKeyFailure(format!(
+                "short or overlong Ed25519 public key: expected {PUBLIC_KEY_LENGTH} bytes, got {}",
+                key_bytes.len()
+            ))
         })?;
 
         // create the verifying key
@@ -340,6 +348,7 @@ mod tests {
     use super::*;
     use crate::Builder as MkBuilder;
     use crate::ViewBuilder as MkViewBuilder;
+    use multi_sig::views::bls12381::SchemeTypeId;
     use multi_util::CodecInfo;
 
     /// MK-02: a Multikey whose KeyData attribute carries fewer bytes than
@@ -449,7 +458,7 @@ mod tests {
             .sign()
             .build()
             .unwrap()
-            .sign(b"m", false, None)
+            .sign(b"m", false, Some(SchemeTypeId::ProofOfPossession.code()))
             .unwrap();
         let scheme = ViewBuilder::new(&real)
             .attr()

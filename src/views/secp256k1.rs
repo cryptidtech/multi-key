@@ -191,10 +191,12 @@ impl<'a> ConvView for View<'a> {
         };
 
         // build an secp256k1 signing key so that we can derive the verifying key
-        let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice()[..SECRET_KEY_LENGTH]
-            .try_into()
-            .map_err(|_| {
-                ConversionsError::SecretKeyFailure("failed to get secret key bytes".to_string())
+        let bytes: [u8; SECRET_KEY_LENGTH] =
+            secret_bytes.as_slice().try_into().map_err(|_| {
+                ConversionsError::SecretKeyFailure(format!(
+                    "short or overlong secp256k1 secret key: expected {SECRET_KEY_LENGTH} bytes, got {}",
+                    secret_bytes.len()
+                ))
             })?;
         let secret_key = SigningKey::from_bytes(&bytes.into())
             .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
@@ -310,10 +312,12 @@ impl<'a> SignView for View<'a> {
 
         let secret_key = {
             // build an secp256k1 signing key so that we can derive the verifying key
-            let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice()[..SECRET_KEY_LENGTH]
-                .try_into()
-                .map_err(|_| {
-                    ConversionsError::SecretKeyFailure("failed to get secret key bytes".to_string())
+            let bytes: [u8; SECRET_KEY_LENGTH] =
+                secret_bytes.as_slice().try_into().map_err(|_| {
+                    ConversionsError::SecretKeyFailure(format!(
+                        "short or overlong secp256k1 secret key: expected {SECRET_KEY_LENGTH} bytes, got {}",
+                        secret_bytes.len()
+                    ))
                 })?;
 
             SigningKey::from_bytes(&bytes.into())
@@ -347,10 +351,11 @@ impl<'a> VerifyView for View<'a> {
         };
 
         // build an secp256k1 verifying key so that we can derive the verifying key
-        let bytes: [u8; PUBLIC_KEY_LENGTH] = key_bytes.as_slice()[..PUBLIC_KEY_LENGTH]
-            .try_into()
-            .map_err(|_| {
-            ConversionsError::PublicKeyFailure("failed to get public key bytes".to_string())
+        let bytes: [u8; PUBLIC_KEY_LENGTH] = key_bytes.as_slice().try_into().map_err(|_| {
+            ConversionsError::PublicKeyFailure(format!(
+                "short or overlong secp256k1 public key: expected {PUBLIC_KEY_LENGTH} bytes, got {}",
+                key_bytes.len()
+            ))
         })?;
 
         // create the verifying key
