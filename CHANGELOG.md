@@ -7,6 +7,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+The next release is 6.1.0: it adds HQC and carries the 6.0.1 no-`chacha20` build fix.
+
 ### Added
 
 - HQC-128, HQC-192, and HQC-256 (FIPS 207 draft) sealing keys behind the new default `hqc` feature, backed by `hqc-kem`, pinned exactly to `=0.1.0-rc.3`. The codecs are the existing multi-codec rows `hqc128-pub` 0x124a, `hqc192-pub` 0x124b, `hqc256-pub` 0x124c, `hqc128-priv` 0x1357, `hqc192-priv` 0x1358, and `hqc256-priv` 0x1359. `Builder::new_from_random_bytes` generates the key from the caller's `rng`; the private key data is the full decapsulation key (2321, 4602, or 7333 bytes), which embeds the public key, so `to_public_key` recovers it without a separate seed. The private key bytes are the reference HQC secret-key encoding of the FIPS 207 initial public draft, which is why `hqc-kem` is pinned exactly: a later release could change the layout, and stored HQC private keys may need migration once FIPS 207 is final. The view API matches ML-KEM and FrodoKEM: `seal` encapsulates to a public key and AEAD-seals the plaintext with XChaCha20-Poly1305, ChaCha20-Poly1305, or AES-256-GCM under an HKDF key with the info label `hqc-seal`, and `open` decapsulates with the private key. HQC keys are post-quantum, so the `pqc` profile keeps them. SSH conversion returns `UnsupportedAlgorithm`.
@@ -15,6 +17,28 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Tests
 
 - `views::hqc` pins the first known-answer vector of the reference implementation at every level (`tests/data/hqc{128,192,256}_kat0.txt`, count 0 of `hqc-1.rsp`, `hqc-3.rsp`, and `hqc-5.rsp`): the public key recovered from the KAT private key and the shared secret decapsulated from the KAT ciphertext match the vector. Round-trip tests cover key generation, key sizes, seeded determinism, public-key derivation, fingerprints, seal/open with every allowed AEAD, AAD binding, wrong-key and wrong-half rejection, and malformed inputs at every level; `keysplit` round trips every HQC level.
+- The no-`chacha20` refusal test also covers reading a `FullConfidential`
+  share, and a new test pins the `Full` mode stamp and read round trip
+  without `chacha20`.
+
+### Fixed
+
+- The crate compiles without its `chacha20` feature again (for example
+  `default-features = false` with `std` and `multiformats`). The threshold
+  disclosure view called `threshold_meta_aad`, which was re-exported only
+  under `chacha20`, and passed the multi-sig 5.0 AAD argument to the
+  no-`chacha20` stand-ins of `encrypt_threshold_meta` and
+  `decrypt_threshold_meta`, which still took the old argument lists.
+  `threshold_meta_aad` (unconditional in `multi-sig`) is now re-exported in
+  every build, and the stand-ins take the AAD argument. The security
+  semantics do not change: without `chacha20` the `Partial` and
+  `FullConfidential` disclosure modes refuse on stamp and on read with
+  `ThresholdError::MetaEncryption` before any attribute is written, so the
+  threshold is never stored in plaintext and the AAD binding is never
+  dropped. The `Full` mode keeps working.
+- `payload::codec_body` compiles only in the builds that call it (`bcrypt`,
+  `chacha20`, or tests), so the no-`chacha20` build passes clippy
+  `-D warnings`.
 
 ## [6.0.0] - 2026-12-25
 
