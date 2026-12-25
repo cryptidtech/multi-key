@@ -1239,4 +1239,136 @@ mod tests {
         assert!(split(&mk, 1, 3, rand::rng()).is_err(), "threshold < 2");
         assert!(split(&mk, 4, 3, rand::rng()).is_err(), "threshold > limit");
     }
+
+    // ── MK-03: one recombination takes one contract ──────────────────────
+
+    /// a share Multikey rewrapped around a mutated payload body
+    fn rewrapped(share: &Multikey, mutate: impl FnOnce(&mut SharePayload)) -> Multikey {
+        let mut payload = unwrap_share(share).unwrap();
+        mutate(&mut payload);
+        let mut attributes = Attributes::new();
+        attributes.insert(
+            AttrId::KeyData,
+            Zeroizing::new(share_payload_body(&payload)),
+        );
+        Multikey {
+            codec: Codec::KeySplitShare,
+            comment: share.comment.clone(),
+            attributes,
+        }
+    }
+
+    /// combine a single 2-of-3 share: the share count sits below the
+    /// threshold the shares describe, so the recombination rejects
+    #[cfg(feature = "curve25519")]
+    #[test]
+    fn test_combine_requires_a_threshold_count_of_shares() {
+        let mk = gen_key(Codec::Ed25519Priv);
+        let shares = split(&mk, 2, 3, rand::rng()).unwrap();
+        let err = combine(&[shares[0].clone()]).unwrap_err().to_string();
+        assert!(
+            err.contains("below the threshold"),
+            "one 2-of-3 share recombines the key without its threshold count: {err}"
+        );
+    }
+
+    /// shares that describe different split contracts (the same key at a
+    /// 2-of-3 and a 3-of-5 split) recombine under no single contract, so
+    /// the recombination rejects
+    #[cfg(feature = "curve25519")]
+    #[test]
+    fn test_combine_rejects_shares_of_a_different_split_contract() {
+        let mk = gen_key(Codec::Ed25519Priv);
+        let shares23 = split(&mk, 2, 3, rand::rng()).unwrap();
+        let shares35 = split(&mk, 3, 5, rand::rng()).unwrap();
+        let err = combine(&[shares23[0].clone(), shares35[0].clone()])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("shares describe different keys"),
+            "shares of a 2-of-3 and a 3-of-5 split share one recombination: {err}"
+        );
+    }
+
+    /// two shares whose identifiers agree pick the same Lagrange weight:
+    /// the recombination of a duplicated identifier rejects
+    #[cfg(feature = "curve25519")]
+    #[test]
+    fn test_combine_rejects_duplicate_share_identifiers() {
+        let mk = gen_key(Codec::Ed25519Priv);
+        let shares = split(&mk, 2, 3, rand::rng()).unwrap();
+        let identifier = unwrap_share(&shares[0]).unwrap().identifier.clone();
+        let duplicate = rewrapped(&shares[1], move |payload| payload.identifier = identifier);
+        let err = combine(&[shares[0].clone(), duplicate]).unwrap_err().to_string();
+        assert!(
+            err.contains("duplicate share identifier"),
+            "a duplicated share identifier recombines twice: {err}"
+        );
+    }
+
+    /// the decoded share payload rejects a threshold above the limit: no
+    /// payload of `t`-of-`n` with `t > n` decodes
+    #[test]
+    fn test_share_payload_decode_rejects_a_threshold_above_the_limit() {
+        let payload = SharePayload {
+            codec: u64::from(Codec::P256Priv),
+            threshold: 3,
+            limit: 2,
+            scheme: Scheme::Gf256,
+            identifier: vec![0x01],
+            value: Zeroizing::new(vec![0x02; 32]),
+            verifiers: None,
+            dual: None,
+        };
+        let body = Zeroizing::new(share_payload_body(&payload));
+        let err = share_payload_from_body(body.as_slice()).unwrap_err().to_string();
+        assert!(
+            err.contains("exceeds the limit"),
+            "a 3-of-2 share payload decodes: {err}"
+        );
+    }
+
+    /// the sealed VBARE decode of the share payload carries the same
+    /// threshold-above-the-limit rejection
+    #[cfg(feature = "vbare")]
+    #[test]
+    fn test_the_sealed_share_payload_decodes_no_threshold_above_the_limit() {
+        use multi_util::serde::vbare::VbareValue;
+
+        let payload = SharePayload {
+            codec: u64::from(Codec::P256Priv),
+            threshold: 3,
+            limit: 2,
+            scheme: Scheme::Gf256,
+            identifier: vec![0x01],
+            value: Zeroizing::new(vec![0x02; 32]),
+            verifiers: None,
+            dual: None,
+        };
+        let sealed = VbareValue::seal(&payload).unwrap();
+        let err = SharePayload::open(&sealed).unwrap_err().to_string();
+        assert!(
+            err.contains("exceeds the limit"),
+            "a 3-of-2 share payload decodes through its sealed form: {err}"
+        );
+    }
+
+    /// the gf256 share of a seed key binds to its Feldman dual: a share
+    /// without the dual carries no verifier, so the recombination rejects
+    /// instead of restoring over an unverified share
+    #[cfg(feature = "curve25519")]
+    #[test]
+    fn test_combine_requires_a_feldman_dual_on_a_seed_share() {
+        let mk = gen_key(Codec::Ed25519Priv);
+        let shares = split(&mk, 2, 3, rand::rng()).unwrap();
+        let stripped = [
+            rewrapped(&shares[0], |payload| payload.dual = None),
+            rewrapped(&shares[1], |payload| payload.dual = None),
+        ];
+        let err = combine(&stripped).unwrap_err().to_string();
+        assert!(
+            err.contains("carries no Feldman dual"),
+            "dual-less gf256 shares recombine without their verifier: {err}"
+        );
+    }
 }
