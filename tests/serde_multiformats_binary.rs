@@ -84,7 +84,21 @@ fn test_serde_macros() {
     };
     let w2: Wrapper = ciborium::from_reader(b.as_slice()).unwrap();
     assert_eq!(w1, w2);
-    let s = serde_json::to_string(&w1).unwrap();
+    // the readable pass of the map carries a secret key, so every value
+    // rides the explicit export helper (MK-13): a borrowed view struct of
+    // the same shape keeps the JSON field of the wrapper
+    #[derive(serde::Serialize)]
+    struct WrapperExport<'a> {
+        map: BTreeMap<&'a EncodedMultihash, multi_key::serde::ExportReadableSecret<'a>>,
+    }
+    let s = serde_json::to_string(&WrapperExport {
+        map: w1
+            .map
+            .iter()
+            .map(|(k, v)| (k, multi_key::serde::export_readable(v)))
+            .collect(),
+    })
+    .unwrap();
     let w3: Wrapper = serde_json::from_str(&s).unwrap();
     assert_eq!(w1, w3);
 }

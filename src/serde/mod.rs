@@ -66,3 +66,9 @@ mod de;
 
 #[cfg(all(feature = "serde", any(feature = "multiformats", feature = "vbare")))]
 mod ser;
+
+/// The explicit opt-in of the readable forms of a secret key (MK-13): the
+/// readable serializer refuses a secret key unless the caller wraps it in
+/// this view.
+#[cfg(all(feature = "serde", any(feature = "multiformats", feature = "vbare")))]
+pub use self::ser::{ExportReadableSecret, export_readable};

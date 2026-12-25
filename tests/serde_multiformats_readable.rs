@@ -107,11 +107,13 @@ fn test_serde_encrypted_secret_key_readable() {
     assert!(!attr.is_public_key());
     assert!(attr.is_secret_key());
 
-    // The encrypted key round-trips through JSON unchanged. We no longer
-    // assert exact ciphertext bytes: ChaCha20Poly1305 appends a 16-byte
-    // Poly1305 tag, so the encrypted form differs from the legacy bare-stream
-    // output (see test_chacha20_aead_roundtrip for the crypto itself).
-    let json = serde_json::to_string(&mk2).unwrap();
+    // The encrypted key round-trips through JSON unchanged. The key is an
+    // encrypted secret key, so the readable pass rides the explicit export
+    // helper (MK-13). We no longer assert exact ciphertext bytes:
+    // ChaCha20Poly1305 appends a 16-byte Poly1305 tag, so the encrypted form
+    // differs from the legacy bare-stream output (see
+    // test_chacha20_aead_roundtrip for the crypto itself).
+    let json = serde_json::to_string(&multi_key::serde::export_readable(&mk2)).unwrap();
     let mk3: Multikey = serde_json::from_str(&json).unwrap();
     assert_eq!(mk2, mk3);
 }
@@ -136,7 +138,9 @@ fn test_serde_encrypted_secret_key_json() {
     };
     let mk3: Multikey = ciborium::from_reader(cbor.as_slice()).unwrap();
     assert_eq!(mk2, mk3);
-    let s = serde_json::to_string(&mk2).unwrap();
+    // the readable pass of an encrypted secret key rides the explicit
+    // export helper (MK-13)
+    let s = serde_json::to_string(&multi_key::serde::export_readable(&mk2)).unwrap();
     let mk4: Multikey = serde_json::from_str(&s).unwrap();
     assert_eq!(mk2, mk4);
 }
@@ -206,7 +210,9 @@ fn test_serde_encrypted_bls_secret_key_share_json() {
     };
 
     // No exact-ciphertext assertion (ChaCha20Poly1305 tag); assert round-trip.
-    let s = serde_json::to_string(&mk2).unwrap();
+    // An encrypted secret key rides the explicit export helper for the
+    // readable pass (MK-13)
+    let s = serde_json::to_string(&multi_key::serde::export_readable(&mk2)).unwrap();
     let mk3: Multikey = serde_json::from_str(&s).unwrap();
     assert_eq!(mk2, mk3);
 }
@@ -504,6 +510,7 @@ fn test_attrid_deserialize_all_forms() {
 /// the readable serializer refuses a secret key unless it rides the
 /// explicit export helper: the readable forms print the struct of the
 /// type, and the struct of a secret key carries its bytes
+#[cfg(feature = "curve25519")]
 #[test]
 fn test_readable_refuses_a_secret_key() {
     let bytes =
@@ -514,7 +521,10 @@ fn test_readable_refuses_a_secret_key() {
         .unwrap();
 
     let refused = serde_json::to_string(&sk);
-    assert!(refused.is_err(), "the readable form of a secret key serialized: {refused:?}");
+    assert!(
+        refused.is_err(),
+        "the readable form of a secret key serialized: {refused:?}"
+    );
     let err = refused.unwrap_err().to_string();
     assert!(
         err.contains("export_readable"),
