@@ -98,8 +98,9 @@ fn test_seeded_split_recombines_to_valid_signature_lamport() {
                 .sign()
                 .build()
                 .unwrap()
-                .sign(msg, false, None)
+                .sign_advance(msg, false, None)
                 .unwrap()
+                .0
         })
         .collect();
 

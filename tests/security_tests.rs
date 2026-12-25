@@ -111,7 +111,7 @@ fn test_chacha20_aead_tamper_rejected() {
         hex::decode("621f20cfda140bd8bf83a899167428462929a41e9b68a8467bfc2455e9f98406").unwrap();
     let kdfmk = kdf::Builder::new(Codec::BcryptPbkdf)
         .with_salt(&salt)
-        .with_rounds(10)
+        .with_rounds(16)
         .try_build()
         .unwrap();
     let nonce = hex::decode("714e5abf0f7beae8aabbccdd").unwrap();
@@ -179,7 +179,7 @@ fn test_chacha20_aead_tamper_rejected() {
     not(feature = "pqc")
 ))]
 #[test]
-fn test_chacha20_legacy_fallback_downgrades_on_tamper() {
+fn test_chacha20_tampered_ciphertext_is_refused_with_legacy_fallback() {
     use multi_key::{Builder, ViewBuilder, cipher, kdf};
 
     let plain =
@@ -194,7 +194,7 @@ fn test_chacha20_legacy_fallback_downgrades_on_tamper() {
         hex::decode("621f20cfda140bd8bf83a899167428462929a41e9b68a8467bfc2455e9f98406").unwrap();
     let kdfmk = kdf::Builder::new(Codec::BcryptPbkdf)
         .with_salt(&salt)
-        .with_rounds(10)
+        .with_rounds(16)
         .try_build()
         .unwrap();
     let nonce = hex::decode("714e5abf0f7beae8aabbccdd").unwrap();
@@ -229,24 +229,21 @@ fn test_chacha20_legacy_fallback_downgrades_on_tamper() {
         .attributes
         .insert(multi_key::AttrId::KeyData, corrupted.into());
 
-    // With the legacy fallback enabled, the bare-ChaCha20 path is taken and
-    // decrypt "succeeds" — but the output is garbage, NOT the original key.
-    let dec = ViewBuilder::new(&tampered)
+    // MK-12: the unauthenticated bare-ChaCha20 fallback is removed, so the
+    // tampered body must refuse even with the feature name enabled: key
+    // bytes the Poly1305 tag never covered can no longer be returned.
+    let res = ViewBuilder::new(&tampered)
         .cipher(&ciphermk)
         .build()
         .unwrap()
-        .decrypt()
-        .unwrap();
-    assert_ne!(
-        ViewBuilder::new(&dec)
-            .data()
-            .build()
-            .unwrap()
-            .secret_bytes()
-            .unwrap()
-            .as_slice(),
-        plain.as_slice(),
-        "legacy fallback must not be used to authenticate; it yields garbage \
-         on tampered ciphertext"
+        .decrypt();
+    assert!(
+        matches!(
+            res,
+            Err(Error::Cipher(
+                multi_key::error::CipherError::DecryptionFailed
+            ))
+        ),
+        "tampered ciphertext must refuse to decrypt, got: {res:?}"
     );
 }

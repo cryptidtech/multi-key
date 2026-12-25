@@ -16,9 +16,12 @@
 // Re-export the pure crypto types/functions owned by `multi_sig` so that the
 // historical `multi_key::ThresholdDisclosure` / `multi_key::encrypt_threshold_meta`
 // public API keeps working for downstream callers.
+use multi_codec::Codec;
 pub use multi_sig::{ThresholdDisclosure, ThresholdMetaCipher, ThresholdMetadata};
 #[cfg(feature = "chacha20")]
-pub use multi_sig::{decrypt_threshold_meta, encrypt_threshold_meta, generate_meta_key};
+pub use multi_sig::{
+    decrypt_threshold_meta, encrypt_threshold_meta, generate_meta_key, threshold_meta_aad,
+};
 
 use crate::{
     AttrId, Error, Multikey,
@@ -134,7 +137,8 @@ pub fn read_threshold_params(
             let meta_key = meta_key.ok_or(ThresholdError::MissingMetaKey)?;
             let key = extract_meta_key(meta_key)?;
 
-            let meta = decrypt_threshold_meta(encrypted, &cipher_info, &key)?;
+            let aad = threshold_meta_aad(cipher_info.codec()?, None, mode, Some(n));
+            let meta = decrypt_threshold_meta(encrypted, &cipher_info, &key, &aad)?;
             let t = meta.threshold.ok_or(ThresholdError::MetaEncryption(
                 "threshold not in encrypted metadata".to_string(),
             ))? as usize;
@@ -152,7 +156,8 @@ pub fn read_threshold_params(
             let meta_key = meta_key.ok_or(ThresholdError::MissingMetaKey)?;
             let key = extract_meta_key(meta_key)?;
 
-            let meta = decrypt_threshold_meta(encrypted, &cipher_info, &key)?;
+            let aad = threshold_meta_aad(cipher_info.codec()?, None, mode, None);
+            let meta = decrypt_threshold_meta(encrypted, &cipher_info, &key, &aad)?;
             let t = meta.threshold.ok_or(ThresholdError::MetaEncryption(
                 "threshold not in encrypted metadata".to_string(),
             ))? as usize;
@@ -206,7 +211,8 @@ pub fn stamp_disclosure_attrs(
 
             // encrypted threshold only
             let meta = ThresholdMetadata::threshold_only(threshold as u16);
-            let (ciphertext, cipher_info) = encrypt_threshold_meta(&meta, &key)?;
+            let aad = threshold_meta_aad(Codec::Chacha20Poly1305, None, mode, Some(limit));
+            let (ciphertext, cipher_info) = encrypt_threshold_meta(&meta, &key, &aad)?;
             attributes.insert(AttrId::EncryptedThresholdMeta, ciphertext.into());
             attributes.insert(
                 AttrId::ThresholdMetaCipher,
@@ -223,7 +229,8 @@ pub fn stamp_disclosure_attrs(
 
             // encrypted both t and n
             let meta = ThresholdMetadata::new(threshold as u16, limit as u16);
-            let (ciphertext, cipher_info) = encrypt_threshold_meta(&meta, &key)?;
+            let aad = threshold_meta_aad(Codec::Chacha20Poly1305, None, mode, None);
+            let (ciphertext, cipher_info) = encrypt_threshold_meta(&meta, &key, &aad)?;
             attributes.insert(AttrId::EncryptedThresholdMeta, ciphertext.into());
             attributes.insert(
                 AttrId::ThresholdMetaCipher,
@@ -383,8 +390,9 @@ mod tests {
     fn test_encrypt_decrypt_roundtrip() {
         let key = generate_meta_key();
         let meta = ThresholdMetadata::new(3, 5);
-        let (ct, info) = encrypt_threshold_meta(&meta, &key).unwrap();
-        let decrypted = decrypt_threshold_meta(&ct, &info, &key).unwrap();
+        let aad: &[u8] = &[];
+        let (ct, info) = encrypt_threshold_meta(&meta, &key, aad).unwrap();
+        let decrypted = decrypt_threshold_meta(&ct, &info, &key, aad).unwrap();
         assert_eq!(meta, decrypted);
     }
 
@@ -394,8 +402,9 @@ mod tests {
         let key1 = generate_meta_key();
         let key2 = generate_meta_key();
         let meta = ThresholdMetadata::new(3, 5);
-        let (ct, info) = encrypt_threshold_meta(&meta, &key1).unwrap();
-        assert!(decrypt_threshold_meta(&ct, &info, &key2).is_err());
+        let aad: &[u8] = &[];
+        let (ct, info) = encrypt_threshold_meta(&meta, &key1, aad).unwrap();
+        assert!(decrypt_threshold_meta(&ct, &info, &key2, aad).is_err());
     }
 
     #[cfg(feature = "chacha20")]
@@ -403,9 +412,10 @@ mod tests {
     fn test_encrypt_decrypt_tampered() {
         let key = generate_meta_key();
         let meta = ThresholdMetadata::new(3, 5);
-        let (mut ct, info) = encrypt_threshold_meta(&meta, &key).unwrap();
+        let aad: &[u8] = &[];
+        let (mut ct, info) = encrypt_threshold_meta(&meta, &key, aad).unwrap();
         ct[0] ^= 0xFF;
-        assert!(decrypt_threshold_meta(&ct, &info, &key).is_err());
+        assert!(decrypt_threshold_meta(&ct, &info, &key, aad).is_err());
     }
 
     #[cfg(feature = "bls12-381")]

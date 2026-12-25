@@ -4,7 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 1.0.x   | :white_check_mark: |
+| 6.0.x   | :white_check_mark: |
+| < 6.0   | :x: |
 
 ## Reporting a Vulnerability
 
@@ -14,26 +15,20 @@ Report any vulnerabilities by emailing dwg@linuxprogrammer.org or redmike7@gmail
 
 This crate is std-only. It depends on `std::collections::BTreeMap`, `std::fmt`, and `unsigned-varint` with the `std` feature. The crypto dependency stack (RSA, SSH, BLS, hybrid KEMs, post-quantum signature schemes) all require std. A full `no_std` conversion is infeasible given the crypto dependency stack. This decision is final for the foreseeable future.
 
-## Release-Candidate Dependencies
+## Stable Dependencies
 
-This crate depends on the following release-candidate (RC) crates:
+The `slh-dsa` and `ssh-key` moved to their stable releases in 6.0.0: `slh-dsa = "0.2.0"` (SLH-DSA post-quantum signatures) and `ssh-key = "0.7.1"` (SSH key and signature encoding), with zero source changes — the RC revisions the crate consumed (`0.2.0-rc.5`, `0.7.0-rc.11`) were API-identical to the stable releases. The `blsful` and `vsss-rs` dependencies are on stable releases (`4.0.0`, `6.0.1`).
 
-- `slh-dsa = "0.2.0-rc.5"` — SLH-DSA post-quantum signatures
-- `ssh-key = "0.7.0-rc.11"` — SSH key and signature encoding
-
-The `blsful` dependency is now on a stable release (`4.0.0`). The `vsss-rs` dependency is now on a stable release (`6.0.1`).
-
-The `slh-dsa` and `ssh-key` crates are on RC versions. No stable releases exist at the time of writing. The crate keeps them on RC for three reasons:
-
-1. No stable releases exist. The upstream maintainers of `slh-dsa` and `ssh-key` have not published a stable (non-RC) release. The only alternatives are to vendor a fork (duplicating unaudited code) or to forgo the functionality. Neither is acceptable for this crate.
-2. RC is the actively-maintained line. The RC versions receive bug fixes, security patches, and API feedback. Staying on the latest RC keeps this crate current with upstream corrections, including vulnerability fixes. It does not freeze on an older, unpatched revision.
-3. The RC APIs this crate depends on are stable in practice. The surface area consumed (SLH-DSA signing and verification, SSH key encoding) has not changed across the RC bumps this crate has tracked. Breaking changes are absorbed as part of routine maintenance.
-
-This is a tracked acceptance. The RC versions are reviewed on each upstream release. The crate is upgraded to the latest RC as they become available. It will migrate to stable when the upstreams publish one. Consumers should be aware that RC APIs may change before stabilisation. Coordinate with `multi-sig` (which depends on the same `ssh-key` version) when upgrading.
+Both upstreams are followed for stable-point releases; a bump is a routine maintenance change absorbed by the committed lock file. Coordinate with `multi-sig` (which consumes the same `ssh-key` line) and `provenance-log` when upgrading either crate.
 
 ## RSA Implementation: `sad-rsa` (Marvin Attack Mitigation)
 
-This crate uses [`sad-rsa`](https://crates.io/crates/sad-rsa) (`0.2.3`) instead of the upstream `rsa` crate. This mitigates RUSTSEC-2023-0071 (Marvin Attack: potential key recovery through timing side channels).
+This crate uses [`sad-rsa`](https://crates.io/crates/sad-rsa) (`0.10`) instead of the upstream `rsa` crate. This mitigates RUSTSEC-2023-0071 (Marvin Attack: potential key recovery through timing side channels).
+
+Two tracked caveats of the RSA support:
+
+- RustSec does not track `sad-rsa` for RUSTSEC-2023-0071. The advisory body names the `rsa` crate, and the registry has no mapping from the hardened fork, so `cargo audit` cannot report the mitigation's presence. The fork is reviewed on each upstream `rsa` advisory that applies to the code it shares.
+- The `pqc` profile excludes RSA. The profile compiles only the post-quantum and 384-bit-or-stronger classical schemes on key generation and view dispatch, so a `pqc`-gated deployment carries no RSA keygen, signing, or encryption path at all.
 
 `sad-rsa` is a hardened fork of `rsa`. It implements implicit rejection for PKCS#1 v1.5 decryption. This makes valid and invalid ciphertexts indistinguishable to attackers. The API is fully compatible with `rsa`.
 
@@ -66,6 +61,16 @@ The decoder enforces these caps on untrusted wire data to mitigate CWE-400 (Unco
 - Per-attribute `Varbytes` payloads are individually capped by `multi_util` (16 MiB).
 
 Exceeding any cap returns a clean `Err` (`Error::TooManyAttributes` or `Error::InputTooLarge`). The decoder never panics on oversized input.
+
+## Encrypted-Key AAD Format (6.0.0)
+
+A key encrypted through the `chacha20` view is ChaCha20Poly1305 ciphertext with a fresh 12-byte nonce drawn from `getrandom` for every `encrypt` call, written into the encrypted key output; a stored nonce is never reused. The AEAD binds the ciphertext to its container through this additional authenticated data (the `chacha20_aad` builder):
+
+- the wire codec as an unsigned varint,
+- the cipher codec as a length-prefixed byte string, the key length, and the nonce,
+- the KDF codec, salt, and rounds as length-prefixed byte strings and a varint.
+
+Decrypt reconstructs the same AAD from the decoded attributes, so a re-rolled, truncated, or relocated ciphertext fails authentication, and every ciphertext produced before 6.0.0 — which carried no bound attributes — fails authentication. There is no compatibility path: enabling the `legacy_chacha20_fallback` feature does not restore one (it is an inert alias of `chacha20`).
 
 ## Memory Safety
 

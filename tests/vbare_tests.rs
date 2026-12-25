@@ -20,7 +20,7 @@ fn test_seal_is_header_and_body() {
     use ::vbare::Bytes;
     use multi_key::serde::vbare::{MultikeyVersioned, NonceVersioned, Versioned, generated};
 
-    let seal = Multikey::null().seal();
+    let seal = Multikey::null().seal().unwrap();
     assert_eq!(
         seal[0..2],
         [0x01, 0x00],
@@ -33,7 +33,7 @@ fn test_seal_is_header_and_body() {
         "0100000000",
         "the sealed null key is the header, the codec, the comment, and the empty map"
     );
-    let sealed_nonce = Nonce::null().seal();
+    let sealed_nonce = Nonce::null().seal().unwrap();
     assert_eq!(
         hex::encode(&sealed_nonce),
         "010000",
@@ -87,16 +87,16 @@ fn test_sealed_len_and_body() {
 
     assert_eq!(
         MultikeyVersioned::sealed_len(&body),
-        mk.seal().len(),
+        mk.seal().unwrap().len(),
         "sealed_len is the exact length of the sealed message"
     );
     assert_eq!(
-        MultikeyVersioned::decode(Bytes::copy_from_slice(&mk.seal())).unwrap(),
+        MultikeyVersioned::decode(Bytes::copy_from_slice(&mk.seal().unwrap())).unwrap(),
         body,
         "the sealed message of the value decodes to its BARE body"
     );
     assert_eq!(
-        hex::encode(mk.seal()),
+        hex::encode(mk.seal().unwrap()),
         concat!(
             "0100",
             "8026",             // the Ed25519Priv codec varint
@@ -119,7 +119,7 @@ fn test_open_rejections() {
 
     // a zero version and an unknown version
     assert_eq!(
-        Nonce::null().seal().as_slice(),
+        Nonce::null().seal().unwrap().as_slice(),
         &[0x01, 0x00, 0x00],
         "the sealed null nonce for the version tests"
     );
@@ -133,12 +133,12 @@ fn test_open_rejections() {
     );
 
     // trailing bytes behind a body reject
-    let mut trailing = Nonce::null().seal();
+    let mut trailing = Nonce::null().seal().unwrap();
     trailing.push(0x00);
     assert!(Nonce::open(&trailing).is_err(), "trailing bytes reject");
 
     // a shorter truncation of a body
-    let mut truncated = Multikey::null().seal();
+    let mut truncated = Multikey::null().seal().unwrap();
     truncated.pop();
     assert!(Multikey::open(&truncated).is_err(), "a short body rejects");
 }
@@ -271,7 +271,7 @@ fn test_attrs_in_seal() {
         AttrId::EncryptedThresholdMeta,
         Zeroizing::new(vec![0xde, 0xad]),
     );
-    let sealed = mk.seal();
+    let sealed = mk.seal().unwrap();
     let mut tail = u64::from(u8::from(AttrId::EncryptedThresholdMeta)).encode_into();
     tail.push(0x02); // the value length
     tail.extend_from_slice(&[0xde, 0xad]);
@@ -296,7 +296,7 @@ fn test_attrs_in_seal() {
         registry_mk
             .attributes
             .insert(AttrId::ThresholdParticipants, Zeroizing::new(body.clone()));
-        let registry_sealed = registry_mk.seal();
+        let registry_sealed = registry_mk.seal().unwrap();
 
         // the sealed outer body carries the attribute in the sealed
         // wrapper: the attribute code, the value varbytes, and inside it
@@ -378,7 +378,7 @@ fn test_participant_seal_open() {
         vlad: vec![0x01, 0x02],
         public_share: vec![0x01, 0x03],
     };
-    let sealed = participant.seal();
+    let sealed = participant.seal().unwrap();
     assert_eq!(
         hex::encode(&sealed),
         "0100020102020103",
@@ -397,14 +397,14 @@ fn test_participant_seal_open() {
 fn test_scheme_seal_open() {
     use multi_key::keysplit::Scheme;
 
-    let feldman = VbareValue::seal(&Scheme::Feldman);
+    let feldman = VbareValue::seal(&Scheme::Feldman).unwrap();
     assert_eq!(
         hex::encode(&feldman),
         "010000",
         "the sealed Feldman scheme is the header and the zero code varint"
     );
     assert_eq!(Scheme::open(&feldman).unwrap(), Scheme::Feldman);
-    let gf256 = VbareValue::seal(&Scheme::Gf256);
+    let gf256 = VbareValue::seal(&Scheme::Gf256).unwrap();
     assert_eq!(
         hex::encode(&gf256),
         "010001",
@@ -425,6 +425,7 @@ fn test_scheme_seal_open() {
 #[test]
 fn test_share_payload_seal_open() {
     use multi_key::keysplit::{Scheme, SharePayload};
+    use subtle::ConstantTimeEq;
     use zeroize::Zeroizing;
 
     let share = SharePayload {
@@ -438,7 +439,7 @@ fn test_share_payload_seal_open() {
         dual: None,
     };
 
-    let sealed = share.seal();
+    let sealed = share.seal().unwrap();
     // the body: the codec varint, the threshold, the limit, the scheme,
     // the identifier varbytes, the value varbytes, then the verifier
     // optional: the presence byte, the count, and one varbytes
@@ -460,10 +461,10 @@ fn test_share_payload_seal_open() {
         sealed, body,
         "the sealed share payload is the header and the body in the schema order"
     );
-    assert_eq!(share.seal(), sealed, "the seal is deterministic");
-    assert_eq!(
-        SharePayload::open(&sealed).unwrap(),
-        share,
+    assert_eq!(share.seal().unwrap(), sealed, "the seal is deterministic");
+    let opened = SharePayload::open(&sealed).unwrap();
+    assert!(
+        bool::from(opened.ct_eq(&share)),
         "the sealed share reads back"
     );
     assert_eq!(
@@ -478,6 +479,7 @@ fn test_share_payload_seal_open() {
 #[test]
 fn test_dual_payload_seal_open() {
     use multi_key::keysplit::DualPayload;
+    use subtle::ConstantTimeEq;
     use zeroize::Zeroizing;
 
     let dual = DualPayload {
@@ -485,7 +487,7 @@ fn test_dual_payload_seal_open() {
         value: Zeroizing::new(vec![0x05; 32]),
         verifiers: vec![vec![0x06; 33]],
     };
-    let sealed = dual.seal();
+    let sealed = dual.seal().unwrap();
     // the body: the identifier varbytes, the value varbytes, the count, and
     // one verifier varbytes
     let mut body = vec![0x01, 0x00]; // the header
@@ -502,7 +504,10 @@ fn test_dual_payload_seal_open() {
     );
 
     let opened = DualPayload::open(&sealed).unwrap();
-    assert_eq!(opened, dual, "the sealed dual reads back");
+    assert!(
+        bool::from(opened.ct_eq(&dual)),
+        "the sealed dual reads back"
+    );
 }
 
 /// the sealed framing of the standalone dual payload rejects the broken

@@ -9,14 +9,28 @@
 //! `serde` and `multiformats` features.
 
 use multi_base::Base;
+#[cfg(any(
+    feature = "curve25519",
+    all(feature = "bls12-381", feature = "bcrypt", not(feature = "pqc"))
+))]
 use multi_codec::Codec;
 use multi_trait::Null;
-#[cfg(not(feature = "pqc"))]
+#[cfg(all(not(feature = "pqc"), feature = "curve25519"))]
 use multi_util::BaseEncoded;
 use serde_test::{Configure, Token, assert_tokens};
 
-use multi_key::{Builder, EncodedMultikey, Multikey, nonce};
-#[cfg(not(feature = "pqc"))]
+#[cfg(any(
+    feature = "curve25519",
+    all(feature = "bls12-381", feature = "bcrypt", not(feature = "pqc"))
+))]
+use multi_key::Builder;
+use multi_key::{EncodedMultikey, Multikey, nonce};
+use zeroize::Zeroizing;
+
+#[cfg(all(
+    not(feature = "pqc"),
+    any(feature = "curve25519", all(feature = "bls12-381", feature = "bcrypt"))
+))]
 use multi_key::{ViewBuilder, cipher, kdf};
 
 #[cfg(all(
@@ -39,7 +53,7 @@ fn encrypted_secret_key() -> Multikey {
             .unwrap();
         let kdfmk = kdf::Builder::new(Codec::BcryptPbkdf)
             .with_salt(&salt)
-            .with_rounds(10)
+            .with_rounds(16)
             .try_build()
             .unwrap();
 
@@ -95,11 +109,13 @@ fn test_serde_encrypted_secret_key_readable() {
     assert!(!attr.is_public_key());
     assert!(attr.is_secret_key());
 
-    // The encrypted key round-trips through JSON unchanged. We no longer
-    // assert exact ciphertext bytes: ChaCha20Poly1305 appends a 16-byte
-    // Poly1305 tag, so the encrypted form differs from the legacy bare-stream
-    // output (see test_chacha20_aead_roundtrip for the crypto itself).
-    let json = serde_json::to_string(&mk2).unwrap();
+    // The encrypted key round-trips through JSON unchanged. The key is an
+    // encrypted secret key, so the readable pass rides the explicit export
+    // helper (MK-13). We no longer assert exact ciphertext bytes:
+    // ChaCha20Poly1305 appends a 16-byte Poly1305 tag, so the encrypted form
+    // differs from the legacy bare-stream output (see
+    // test_chacha20_aead_roundtrip for the crypto itself).
+    let json = serde_json::to_string(&multi_key::serde::export_readable(&mk2)).unwrap();
     let mk3: Multikey = serde_json::from_str(&json).unwrap();
     assert_eq!(mk2, mk3);
 }
@@ -124,7 +140,9 @@ fn test_serde_encrypted_secret_key_json() {
     };
     let mk3: Multikey = ciborium::from_reader(cbor.as_slice()).unwrap();
     assert_eq!(mk2, mk3);
-    let s = serde_json::to_string(&mk2).unwrap();
+    // the readable pass of an encrypted secret key rides the explicit
+    // export helper (MK-13)
+    let s = serde_json::to_string(&multi_key::serde::export_readable(&mk2)).unwrap();
     let mk4: Multikey = serde_json::from_str(&s).unwrap();
     assert_eq!(mk2, mk4);
 }
@@ -171,7 +189,7 @@ fn test_serde_encrypted_bls_secret_key_share_json() {
             .unwrap();
         let kdfmk = kdf::Builder::new(Codec::BcryptPbkdf)
             .with_salt(&salt)
-            .with_rounds(10)
+            .with_rounds(16)
             .try_build()
             .unwrap();
 
@@ -194,7 +212,9 @@ fn test_serde_encrypted_bls_secret_key_share_json() {
     };
 
     // No exact-ciphertext assertion (ChaCha20Poly1305 tag); assert round-trip.
-    let s = serde_json::to_string(&mk2).unwrap();
+    // An encrypted secret key rides the explicit export helper for the
+    // readable pass (MK-13)
+    let s = serde_json::to_string(&multi_key::serde::export_readable(&mk2)).unwrap();
     let mk3: Multikey = serde_json::from_str(&s).unwrap();
     assert_eq!(mk2, mk3);
 }
@@ -225,7 +245,7 @@ fn test_chacha20_aead_roundtrip() {
         hex::decode("621f20cfda140bd8bf83a899167428462929a41e9b68a8467bfc2455e9f98406").unwrap();
     let kdfmk = kdf::Builder::new(Codec::BcryptPbkdf)
         .with_salt(&salt)
-        .with_rounds(10)
+        .with_rounds(16)
         .try_build()
         .unwrap();
     let nonce = hex::decode("714e5abf0f7beae8aabbccdd").unwrap();
@@ -366,7 +386,7 @@ fn test_encoded_public_key() {
     };
 
     // try to get the associated public key
-    let mk1 = BaseEncoded::new(Base::Base58Btc, pk);
+    let mk1 = BaseEncoded::new(Base::Base58Btc, pk).unwrap();
     let mk2 = EncodedMultikey::try_from(mk1.to_string().as_str()).unwrap();
 
     assert_eq!(mk1, mk2);
@@ -436,7 +456,7 @@ fn test_null_multikey_serde_readable() {
 
 #[test]
 fn test_encoded_null_multikey_serde_readable() {
-    let mk: EncodedMultikey = Multikey::null().into();
+    let mk: EncodedMultikey = EncodedMultikey::new(Base::Base16Lower, Multikey::null()).unwrap();
     assert_tokens(&mk.readable(), &[Token::Str("fba24000000")]);
 }
 
@@ -459,7 +479,8 @@ fn test_null_nonce_serde_readable() {
 
 #[test]
 fn test_encoded_null_nonce_serde_readable() {
-    let n: nonce::EncodedNonce = nonce::Nonce::null().into();
+    let n: nonce::EncodedNonce =
+        nonce::EncodedNonce::new(Base::Base16Lower, nonce::Nonce::null()).unwrap();
     assert_tokens(&n.readable(), &[Token::Str("fbb2400")]);
 }
 
@@ -486,4 +507,58 @@ fn test_attrid_deserialize_all_forms() {
     assert!(from_u8.ok() == Some(AttrId::KeyData));
     let bogus = AttrId::deserialize(StrDeserializer::<Error>::new("bogus"));
     assert!(bogus.is_err());
+}
+
+/// the readable serializer refuses a secret key unless it rides the
+/// explicit export helper: the readable forms print the struct of the
+/// type, and the struct of a secret key carries its bytes
+///
+/// The classic scheme views the refusal dispatches through live only in
+/// the non-pqc builds, so the test rides the same gate as the classic
+/// keysplit tests.
+#[cfg(all(feature = "curve25519", not(feature = "pqc")))]
+#[test]
+fn test_readable_refuses_a_secret_key() {
+    let bytes =
+        hex::decode("7e48467029ffb9f6282b56e9ce131cead6e4bd061a3500697c57ac7034cf86f2").unwrap();
+    let sk = Builder::new(Codec::Ed25519Priv)
+        .with_key_bytes(&bytes)
+        .try_build()
+        .unwrap();
+
+    let refused = serde_json::to_string(&sk);
+    assert!(
+        refused.is_err(),
+        "the readable form of a secret key serialized: {refused:?}"
+    );
+    let err = refused.unwrap_err().to_string();
+    assert!(
+        err.contains("export_readable"),
+        "the readable refusal does not name the explicit export helper: {err}"
+    );
+
+    // the binary form carries the wire bytes as before: the refusal is the
+    // readable branch only
+    let mut buf = Vec::new();
+    ciborium::into_writer(&sk, &mut buf).unwrap();
+    let back: Multikey = ciborium::from_reader(buf.as_slice()).unwrap();
+    assert_eq!(back, sk, "the binary form of the secret key round-trips");
+}
+
+/// An attribute over the 16 MiB varbytes cap rejects the readable
+/// serialization with an error instead of a panic (the multi-sig 5.0.0
+/// d43a204 pattern for the same defect class).
+#[test]
+fn test_readable_serialize_oversized_attribute_returns_an_error() {
+    let mut mk = Multikey::null();
+    mk.attributes.insert(
+        multi_key::AttrId::CipherNonce,
+        Zeroizing::new(vec![0x61u8; 16 * 1024 * 1024 + 1]),
+    );
+    let err = serde_json::to_string(&mk).unwrap_err();
+    let text = err.to_string();
+    assert!(
+        text.contains("16777217") && text.contains("16777216"),
+        "the cap error names the claimed size and the maximum: {text}"
+    );
 }

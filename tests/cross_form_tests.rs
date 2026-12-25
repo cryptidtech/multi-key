@@ -36,7 +36,7 @@ fn test_two_forms_decode_to_the_same_value() {
     let mk = split_key();
 
     let multiformats = Vec::<u8>::from(&mk);
-    let sealed = mk.seal();
+    let sealed = mk.seal().unwrap();
     assert_ne!(
         multiformats, sealed,
         "the two outer wires of a payload key differ"
@@ -73,7 +73,7 @@ fn test_wires_differ_and_payload_attrs_switch_form() {
         multiformats_outer.ends_with(&multiformats),
         "the outer wire carries the multiformats payload wrapper"
     );
-    let sealed_outer = mk.seal();
+    let sealed_outer = mk.seal().unwrap();
     assert!(
         sealed_outer.ends_with(&sealed_body),
         "the sealed message carries the sealed payload wrapper"
@@ -168,7 +168,7 @@ fn test_ciphertext_attr_is_plain_in_both_forms() {
     );
 
     let multiformats_outer = Vec::<u8>::from(&mk);
-    let sealed_outer = mk.seal();
+    let sealed_outer = mk.seal().unwrap();
     let mut tail = u64::from(u8::from(AttrId::EncryptedThresholdMeta)).encode_into();
     tail.push(0x02); // the value length
     tail.extend_from_slice(&[0xde, 0xad]);
@@ -201,7 +201,7 @@ fn test_ciphertext_attr_is_plain_in_both_forms() {
 fn test_wires_open_in_either_direction() {
     // the sealed message opens through the sealed form only
     let nil = Multikey::null();
-    let sealed = nil.seal();
+    let sealed = nil.seal().unwrap();
     assert_eq!(
         <Multikey as VbareValue>::open(&sealed).unwrap(),
         nil,
@@ -257,7 +257,7 @@ fn test_scheme_standards_both_forms() {
 
     // the sealed message of the same scheme carries the same body: the
     // schema version header, then the code varuint
-    let sealed = <Scheme as VbareValue>::seal(&Scheme::Feldman);
+    let sealed = <Scheme as VbareValue>::seal(&Scheme::Feldman).unwrap();
     assert_eq!(
         hex::encode(&sealed),
         "010000",
@@ -325,7 +325,7 @@ fn test_participant_standards_both_forms() {
     );
 
     // the sealed message of the same record carries the same body
-    let sealed = <ThresholdParticipant as VbareValue>::seal(&participant);
+    let sealed = <ThresholdParticipant as VbareValue>::seal(&participant).unwrap();
     assert_eq!(
         hex::encode(&sealed),
         "0100020102020103",
@@ -363,6 +363,7 @@ fn test_dual_payload_standards_both_forms() {
     use multi_key::keysplit::{
         DualPayload, dual_payload_from_multiformats, dual_payload_multiformats,
     };
+    use subtle::ConstantTimeEq;
     use zeroize::Zeroizing;
 
     let dual = DualPayload {
@@ -379,22 +380,22 @@ fn test_dual_payload_standards_both_forms() {
         "b780c1060702010202010300",
         "the multiformats wrap is the dual payload sigil varuint b780c106, the body size, and the body"
     );
-    assert_eq!(
-        dual_payload_from_multiformats(&multiformats).unwrap(),
-        dual,
+    let wrap = dual_payload_from_multiformats(&multiformats).unwrap();
+    assert!(
+        bool::from(wrap.ct_eq(&dual)),
         "the multiformats wrap reads back"
     );
 
     // the sealed message of the same dual carries the same body
-    let sealed = <DualPayload as VbareValue>::seal(&dual);
+    let sealed = <DualPayload as VbareValue>::seal(&dual).unwrap();
     assert_eq!(
         hex::encode(&sealed),
         "010002010202010300",
         "the sealed dual is the header and the same body"
     );
-    assert_eq!(
-        dual_payload_from_multiformats(&sealed).unwrap(),
-        dual,
+    let opened2 = dual_payload_from_multiformats(&sealed).unwrap();
+    assert!(
+        bool::from(opened2.ct_eq(&dual)),
         "the multiformats reader opens the sealed message"
     );
     assert_eq!(
@@ -429,6 +430,7 @@ fn test_dual_payload_standards_both_forms() {
 #[test]
 fn test_share_dual_attribute_both_forms() {
     use multi_key::keysplit::{DualPayload, set_share_dual, share_dual};
+    use subtle::ConstantTimeEq;
     use zeroize::Zeroizing;
 
     let mut share = split_key();
@@ -438,9 +440,9 @@ fn test_share_dual_attribute_both_forms() {
         verifiers: Vec::new(),
     };
     set_share_dual(&mut share, &dual);
-    assert_eq!(
-        share_dual(&share).unwrap().as_ref(),
-        Some(&dual),
+    let got = share_dual(&share).unwrap().unwrap();
+    assert!(
+        bool::from(got.ct_eq(&dual)),
         "the attribute reads back from the key"
     );
 
@@ -463,15 +465,15 @@ fn test_share_dual_attribute_both_forms() {
         ])),
         "the multiformats wrapper opens to the body"
     );
-    assert_eq!(
-        share_dual(&decoded).unwrap().as_ref(),
-        Some(&dual),
+    let got = share_dual(&decoded).unwrap().unwrap();
+    assert!(
+        bool::from(got.ct_eq(&dual)),
         "the decoded key reads back the dual payload"
     );
 
     // the sealed outer wire carries the sealed form of the attribute: the
     // schema version header, then the same body
-    let sealed = share.seal();
+    let sealed = share.seal().unwrap();
     let sealed_attr = hex::decode("010002010202010300").unwrap();
     assert!(
         sealed

@@ -83,8 +83,8 @@ mod lamport_wrapper {
     };
     use rand_core::CryptoRng;
 
-    pub fn keypair<T: LamportDigest>() -> (Vec<u8>, Zeroizing<Vec<u8>>) {
-        let (sk, pk) = generate_keys::<T, _>(rand::rng());
+    pub fn keypair<T: LamportDigest>(rng: &mut impl CryptoRng) -> (Vec<u8>, Zeroizing<Vec<u8>>) {
+        let (sk, pk) = generate_keys::<T, _>(&mut *rng);
         (pk.to_bytes(), Zeroizing::new(sk.to_bytes()))
     }
 
@@ -93,11 +93,6 @@ mod lamport_wrapper {
     ) -> Result<Vec<u8>, String> {
         let sk = SigningKey::<T>::from_bytes(secret_key_bytes).map_err(|e| e.to_string())?;
         Ok(VerifyingKey::from(&sk).to_bytes())
-    }
-
-    pub fn sign<T: LamportDigest>(secret_key_bytes: &[u8], msg: &[u8]) -> Result<Vec<u8>, String> {
-        let mut sk = SigningKey::<T>::from_bytes(secret_key_bytes).map_err(|e| e.to_string())?;
-        Ok(sk.sign(msg).map_err(|e| e.to_string())?.to_bytes())
     }
 
     pub fn verify<T: LamportDigest>(
@@ -124,21 +119,54 @@ mod lamport_wrapper {
             .collect())
     }
 
-    pub fn share_sign<T: LamportDigest>(share_bytes: &[u8], msg: &[u8]) -> Result<Vec<u8>, String> {
+    /// Sign and return the signature together with the advanced (spent)
+    /// secret-key bytes: the signing consumes the key, so the caller can
+    /// persist the spent form.
+    pub fn sign_advance<T: LamportDigest>(
+        secret_key_bytes: &[u8],
+        msg: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), String> {
+        let mut sk = SigningKey::<T>::from_bytes(secret_key_bytes).map_err(|e| e.to_string())?;
+        let signature = sk.sign(msg).map_err(|e| e.to_string())?.to_bytes();
+        Ok((signature, sk.to_bytes()))
+    }
+
+    /// Sign and return the signature share together with the advanced (spent)
+    /// share bytes.
+    pub fn share_sign_advance<T: LamportDigest>(
+        share_bytes: &[u8],
+        msg: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), String> {
         let mut share = SigningKeyShare::<T>::from_bytes(share_bytes).map_err(|e| e.to_string())?;
-        Ok(share.sign(msg).map_err(|e| e.to_string())?.to_bytes())
+        let signature = share.sign(msg).map_err(|e| e.to_string())?.to_bytes();
+        Ok((signature, share.to_bytes()))
+    }
+
+    /// Whether the secret key's one-time signature is consumed.
+    pub fn is_used<T: LamportDigest>(secret_key_bytes: &[u8]) -> Result<bool, String> {
+        let sk = SigningKey::<T>::from_bytes(secret_key_bytes).map_err(|e| e.to_string())?;
+        Ok(sk.used())
+    }
+
+    /// Whether the share's one-time signature is consumed. `from_bytes`
+    /// validates the share wire; the used flag rides as its third byte
+    /// (identifier, threshold, used).
+    pub fn share_is_used<T: LamportDigest>(share_bytes: &[u8]) -> Result<bool, String> {
+        SigningKeyShare::<T>::from_bytes(share_bytes).map_err(|e| e.to_string())?;
+        match share_bytes.get(2) {
+            Some(0) => Ok(false),
+            Some(1) => Ok(true),
+            _ => Err("invalid share used byte".to_string()),
+        }
     }
 
     macro_rules! variant {
-        ($digest:ty, $kp:ident, $pfp:ident, $sign:ident, $verify:ident, $split:ident, $share_sign:ident) => {
-            pub fn $kp() -> (Vec<u8>, Zeroizing<Vec<u8>>) {
-                keypair::<$digest>()
+        ($digest:ty, $kp:ident, $pfp:ident, $verify:ident, $split:ident) => {
+            pub fn $kp(rng: &mut impl CryptoRng) -> (Vec<u8>, Zeroizing<Vec<u8>>) {
+                keypair::<$digest>(rng)
             }
             pub fn $pfp(s: &[u8]) -> Result<Vec<u8>, String> {
                 public_from_private::<$digest>(s)
-            }
-            pub fn $sign(s: &[u8], m: &[u8]) -> Result<Vec<u8>, String> {
-                sign::<$digest>(s, m)
             }
             pub fn $verify(p: &[u8], s: &[u8], m: &[u8]) -> Result<(), String> {
                 verify::<$digest>(p, s, m)
@@ -151,9 +179,6 @@ mod lamport_wrapper {
             ) -> Result<Vec<Zeroizing<Vec<u8>>>, String> {
                 split::<$digest>(s, t, l, rng)
             }
-            pub fn $share_sign(s: &[u8], m: &[u8]) -> Result<Vec<u8>, String> {
-                share_sign::<$digest>(s, m)
-            }
         };
     }
 
@@ -161,109 +186,85 @@ mod lamport_wrapper {
         Sha3_256Digest,
         keypair_256,
         public_from_private_256,
-        sign_256,
         verify_256,
-        split_256,
-        share_sign_256
+        split_256
     );
     variant!(
         Sha3_384Digest,
         keypair_384,
         public_from_private_384,
-        sign_384,
         verify_384,
-        split_384,
-        share_sign_384
+        split_384
     );
     variant!(
         Sha3_512Digest,
         keypair_512,
         public_from_private_512,
-        sign_512,
         verify_512,
-        split_512,
-        share_sign_512
+        split_512
     );
     variant!(
         Sha2_256Digest,
         keypair_sha2_256,
         public_from_private_sha2_256,
-        sign_sha2_256,
         verify_sha2_256,
-        split_sha2_256,
-        share_sign_sha2_256
+        split_sha2_256
     );
     variant!(
         Sha2_384Digest,
         keypair_sha2_384,
         public_from_private_sha2_384,
-        sign_sha2_384,
         verify_sha2_384,
-        split_sha2_384,
-        share_sign_sha2_384
+        split_sha2_384
     );
     variant!(
         Sha2_512Digest,
         keypair_sha2_512,
         public_from_private_sha2_512,
-        sign_sha2_512,
         verify_sha2_512,
-        split_sha2_512,
-        share_sign_sha2_512
+        split_sha2_512
     );
     variant!(
         Blake2b512Digest,
         keypair_blake2b_512,
         public_from_private_blake2b_512,
-        sign_blake2b_512,
         verify_blake2b_512,
-        split_blake2b_512,
-        share_sign_blake2b_512
+        split_blake2b_512
     );
     variant!(
         Blake2s256Digest,
         keypair_blake2s_256,
         public_from_private_blake2s_256,
-        sign_blake2s_256,
         verify_blake2s_256,
-        split_blake2s_256,
-        share_sign_blake2s_256
+        split_blake2s_256
     );
     variant!(
         Blake3_256Digest,
         keypair_blake3_256,
         public_from_private_blake3_256,
-        sign_blake3_256,
         verify_blake3_256,
-        split_blake3_256,
-        share_sign_blake3_256
+        split_blake3_256
     );
     variant!(
         Blake3_512Digest,
         keypair_blake3_512,
         public_from_private_blake3_512,
-        sign_blake3_512,
         verify_blake3_512,
-        split_blake3_512,
-        share_sign_blake3_512
+        split_blake3_512
     );
     variant!(
         Shake128Digest,
         keypair_shake_128,
         public_from_private_shake_128,
-        sign_shake_128,
         verify_shake_128,
-        split_shake_128,
-        share_sign_shake_128
+        split_shake_128
     );
     variant!(
         Shake256Digest,
         keypair_shake_256,
         public_from_private_shake_256,
-        sign_shake_256,
         verify_shake_256,
-        split_shake_256,
-        share_sign_shake_256
+        split_shake_256
     );
 }
 
@@ -362,41 +363,22 @@ fn public_from_private(codec: Codec, secret: &[u8]) -> Result<Vec<u8>, Error> {
     .map_err(|e| ConversionsError::SecretKeyFailure(e).into())
 }
 
-fn keypair(codec: Codec) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Error> {
+fn keypair(codec: Codec, rng: &mut impl CryptoRng) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Error> {
     match codec {
-        Codec::LamportSha3256Priv => Ok(lamport_wrapper::keypair_256()),
-        Codec::LamportSha3384Priv => Ok(lamport_wrapper::keypair_384()),
-        Codec::LamportSha3512Priv => Ok(lamport_wrapper::keypair_512()),
-        Codec::LamportSha2256Priv => Ok(lamport_wrapper::keypair_sha2_256()),
-        Codec::LamportSha2384Priv => Ok(lamport_wrapper::keypair_sha2_384()),
-        Codec::LamportSha2512Priv => Ok(lamport_wrapper::keypair_sha2_512()),
-        Codec::LamportBlake2B512Priv => Ok(lamport_wrapper::keypair_blake2b_512()),
-        Codec::LamportBlake2S256Priv => Ok(lamport_wrapper::keypair_blake2s_256()),
-        Codec::LamportBlake3256Priv => Ok(lamport_wrapper::keypair_blake3_256()),
-        Codec::LamportBlake3512Priv => Ok(lamport_wrapper::keypair_blake3_512()),
-        Codec::LamportShake128Priv => Ok(lamport_wrapper::keypair_shake_128()),
-        Codec::LamportShake256Priv => Ok(lamport_wrapper::keypair_shake_256()),
+        Codec::LamportSha3256Priv => Ok(lamport_wrapper::keypair_256(rng)),
+        Codec::LamportSha3384Priv => Ok(lamport_wrapper::keypair_384(rng)),
+        Codec::LamportSha3512Priv => Ok(lamport_wrapper::keypair_512(rng)),
+        Codec::LamportSha2256Priv => Ok(lamport_wrapper::keypair_sha2_256(rng)),
+        Codec::LamportSha2384Priv => Ok(lamport_wrapper::keypair_sha2_384(rng)),
+        Codec::LamportSha2512Priv => Ok(lamport_wrapper::keypair_sha2_512(rng)),
+        Codec::LamportBlake2B512Priv => Ok(lamport_wrapper::keypair_blake2b_512(rng)),
+        Codec::LamportBlake2S256Priv => Ok(lamport_wrapper::keypair_blake2s_256(rng)),
+        Codec::LamportBlake3256Priv => Ok(lamport_wrapper::keypair_blake3_256(rng)),
+        Codec::LamportBlake3512Priv => Ok(lamport_wrapper::keypair_blake3_512(rng)),
+        Codec::LamportShake128Priv => Ok(lamport_wrapper::keypair_shake_128(rng)),
+        Codec::LamportShake256Priv => Ok(lamport_wrapper::keypair_shake_256(rng)),
         _ => Err(ConversionsError::SecretKeyFailure("not a Lamport private key".into()).into()),
     }
-}
-
-fn sign_bytes(codec: Codec, secret: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error> {
-    match codec {
-        Codec::LamportSha3256Priv => lamport_wrapper::sign_256(secret, msg),
-        Codec::LamportSha3384Priv => lamport_wrapper::sign_384(secret, msg),
-        Codec::LamportSha3512Priv => lamport_wrapper::sign_512(secret, msg),
-        Codec::LamportSha2256Priv => lamport_wrapper::sign_sha2_256(secret, msg),
-        Codec::LamportSha2384Priv => lamport_wrapper::sign_sha2_384(secret, msg),
-        Codec::LamportSha2512Priv => lamport_wrapper::sign_sha2_512(secret, msg),
-        Codec::LamportBlake2B512Priv => lamport_wrapper::sign_blake2b_512(secret, msg),
-        Codec::LamportBlake2S256Priv => lamport_wrapper::sign_blake2s_256(secret, msg),
-        Codec::LamportBlake3256Priv => lamport_wrapper::sign_blake3_256(secret, msg),
-        Codec::LamportBlake3512Priv => lamport_wrapper::sign_blake3_512(secret, msg),
-        Codec::LamportShake128Priv => lamport_wrapper::sign_shake_128(secret, msg),
-        Codec::LamportShake256Priv => lamport_wrapper::sign_shake_256(secret, msg),
-        _ => return Err(SignError::NotSigningKey.into()),
-    }
-    .map_err(|e| SignError::SigningFailed(e).into())
 }
 
 fn verify_bytes(codec: Codec, pub_bytes: &[u8], sig: &[u8], msg: &[u8]) -> Result<(), Error> {
@@ -499,20 +481,131 @@ fn split_bytes(
     .map_err(|e| ThresholdError::ShareCombineFailed(e).into())
 }
 
-fn share_sign_bytes(codec: Codec, share: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error> {
+/// Sign with the one-time key and return the signature together with the
+/// advanced (spent) secret-key bytes: the caller persists the spent form.
+fn sign_advance_bytes(
+    codec: Codec,
+    secret: &[u8],
+    msg: &[u8],
+) -> Result<(Vec<u8>, Vec<u8>), Error> {
     match codec {
-        Codec::LamportSha3256PrivShare => lamport_wrapper::share_sign_256(share, msg),
-        Codec::LamportSha3384PrivShare => lamport_wrapper::share_sign_384(share, msg),
-        Codec::LamportSha3512PrivShare => lamport_wrapper::share_sign_512(share, msg),
-        Codec::LamportSha2256PrivShare => lamport_wrapper::share_sign_sha2_256(share, msg),
-        Codec::LamportSha2384PrivShare => lamport_wrapper::share_sign_sha2_384(share, msg),
-        Codec::LamportSha2512PrivShare => lamport_wrapper::share_sign_sha2_512(share, msg),
-        Codec::LamportBlake2B512PrivShare => lamport_wrapper::share_sign_blake2b_512(share, msg),
-        Codec::LamportBlake2S256PrivShare => lamport_wrapper::share_sign_blake2s_256(share, msg),
-        Codec::LamportBlake3256PrivShare => lamport_wrapper::share_sign_blake3_256(share, msg),
-        Codec::LamportBlake3512PrivShare => lamport_wrapper::share_sign_blake3_512(share, msg),
-        Codec::LamportShake128PrivShare => lamport_wrapper::share_sign_shake_128(share, msg),
-        Codec::LamportShake256PrivShare => lamport_wrapper::share_sign_shake_256(share, msg),
+        Codec::LamportSha3256Priv => lamport_wrapper::sign_advance::<Sha3_256Digest>(secret, msg),
+        Codec::LamportSha3384Priv => lamport_wrapper::sign_advance::<Sha3_384Digest>(secret, msg),
+        Codec::LamportSha3512Priv => lamport_wrapper::sign_advance::<Sha3_512Digest>(secret, msg),
+        Codec::LamportSha2256Priv => lamport_wrapper::sign_advance::<Sha2_256Digest>(secret, msg),
+        Codec::LamportSha2384Priv => lamport_wrapper::sign_advance::<Sha2_384Digest>(secret, msg),
+        Codec::LamportSha2512Priv => lamport_wrapper::sign_advance::<Sha2_512Digest>(secret, msg),
+        Codec::LamportBlake2B512Priv => {
+            lamport_wrapper::sign_advance::<Blake2b512Digest>(secret, msg)
+        }
+        Codec::LamportBlake2S256Priv => {
+            lamport_wrapper::sign_advance::<Blake2s256Digest>(secret, msg)
+        }
+        Codec::LamportBlake3256Priv => {
+            lamport_wrapper::sign_advance::<Blake3_256Digest>(secret, msg)
+        }
+        Codec::LamportBlake3512Priv => {
+            lamport_wrapper::sign_advance::<Blake3_512Digest>(secret, msg)
+        }
+        Codec::LamportShake128Priv => lamport_wrapper::sign_advance::<Shake128Digest>(secret, msg),
+        Codec::LamportShake256Priv => lamport_wrapper::sign_advance::<Shake256Digest>(secret, msg),
+        _ => return Err(SignError::NotSigningKey.into()),
+    }
+    .map_err(|e| SignError::SigningFailed(e).into())
+}
+
+/// Sign with the one-time key share and return the signature share together
+/// with the advanced (spent) share bytes: the caller persists the spent form.
+fn share_sign_advance_bytes(
+    codec: Codec,
+    share: &[u8],
+    msg: &[u8],
+) -> Result<(Vec<u8>, Vec<u8>), Error> {
+    match codec {
+        Codec::LamportSha3256PrivShare => {
+            lamport_wrapper::share_sign_advance::<Sha3_256Digest>(share, msg)
+        }
+        Codec::LamportSha3384PrivShare => {
+            lamport_wrapper::share_sign_advance::<Sha3_384Digest>(share, msg)
+        }
+        Codec::LamportSha3512PrivShare => {
+            lamport_wrapper::share_sign_advance::<Sha3_512Digest>(share, msg)
+        }
+        Codec::LamportSha2256PrivShare => {
+            lamport_wrapper::share_sign_advance::<Sha2_256Digest>(share, msg)
+        }
+        Codec::LamportSha2384PrivShare => {
+            lamport_wrapper::share_sign_advance::<Sha2_384Digest>(share, msg)
+        }
+        Codec::LamportSha2512PrivShare => {
+            lamport_wrapper::share_sign_advance::<Sha2_512Digest>(share, msg)
+        }
+        Codec::LamportBlake2B512PrivShare => {
+            lamport_wrapper::share_sign_advance::<Blake2b512Digest>(share, msg)
+        }
+        Codec::LamportBlake2S256PrivShare => {
+            lamport_wrapper::share_sign_advance::<Blake2s256Digest>(share, msg)
+        }
+        Codec::LamportBlake3256PrivShare => {
+            lamport_wrapper::share_sign_advance::<Blake3_256Digest>(share, msg)
+        }
+        Codec::LamportBlake3512PrivShare => {
+            lamport_wrapper::share_sign_advance::<Blake3_512Digest>(share, msg)
+        }
+        Codec::LamportShake128PrivShare => {
+            lamport_wrapper::share_sign_advance::<Shake128Digest>(share, msg)
+        }
+        Codec::LamportShake256PrivShare => {
+            lamport_wrapper::share_sign_advance::<Shake256Digest>(share, msg)
+        }
+        _ => return Err(SignError::NotSigningKey.into()),
+    }
+    .map_err(|e| SignError::SigningFailed(e).into())
+}
+
+/// Whether the one-time key already signed.
+fn is_used_bytes(codec: Codec, secret: &[u8]) -> Result<bool, Error> {
+    match codec {
+        Codec::LamportSha3256Priv => lamport_wrapper::is_used::<Sha3_256Digest>(secret),
+        Codec::LamportSha3384Priv => lamport_wrapper::is_used::<Sha3_384Digest>(secret),
+        Codec::LamportSha3512Priv => lamport_wrapper::is_used::<Sha3_512Digest>(secret),
+        Codec::LamportSha2256Priv => lamport_wrapper::is_used::<Sha2_256Digest>(secret),
+        Codec::LamportSha2384Priv => lamport_wrapper::is_used::<Sha2_384Digest>(secret),
+        Codec::LamportSha2512Priv => lamport_wrapper::is_used::<Sha2_512Digest>(secret),
+        Codec::LamportBlake2B512Priv => lamport_wrapper::is_used::<Blake2b512Digest>(secret),
+        Codec::LamportBlake2S256Priv => lamport_wrapper::is_used::<Blake2s256Digest>(secret),
+        Codec::LamportBlake3256Priv => lamport_wrapper::is_used::<Blake3_256Digest>(secret),
+        Codec::LamportBlake3512Priv => lamport_wrapper::is_used::<Blake3_512Digest>(secret),
+        Codec::LamportShake128Priv => lamport_wrapper::is_used::<Shake128Digest>(secret),
+        Codec::LamportShake256Priv => lamport_wrapper::is_used::<Shake256Digest>(secret),
+        _ => return Err(SignError::NotSigningKey.into()),
+    }
+    .map_err(|e| SignError::SigningFailed(e).into())
+}
+
+/// Whether the one-time key share already signed.
+fn is_share_used_bytes(codec: Codec, share: &[u8]) -> Result<bool, Error> {
+    match codec {
+        Codec::LamportSha3256PrivShare => lamport_wrapper::share_is_used::<Sha3_256Digest>(share),
+        Codec::LamportSha3384PrivShare => lamport_wrapper::share_is_used::<Sha3_384Digest>(share),
+        Codec::LamportSha3512PrivShare => lamport_wrapper::share_is_used::<Sha3_512Digest>(share),
+        Codec::LamportSha2256PrivShare => lamport_wrapper::share_is_used::<Sha2_256Digest>(share),
+        Codec::LamportSha2384PrivShare => lamport_wrapper::share_is_used::<Sha2_384Digest>(share),
+        Codec::LamportSha2512PrivShare => lamport_wrapper::share_is_used::<Sha2_512Digest>(share),
+        Codec::LamportBlake2B512PrivShare => {
+            lamport_wrapper::share_is_used::<Blake2b512Digest>(share)
+        }
+        Codec::LamportBlake2S256PrivShare => {
+            lamport_wrapper::share_is_used::<Blake2s256Digest>(share)
+        }
+        Codec::LamportBlake3256PrivShare => {
+            lamport_wrapper::share_is_used::<Blake3_256Digest>(share)
+        }
+        Codec::LamportBlake3512PrivShare => {
+            lamport_wrapper::share_is_used::<Blake3_512Digest>(share)
+        }
+        Codec::LamportShake128PrivShare => lamport_wrapper::share_is_used::<Shake128Digest>(share),
+        Codec::LamportShake256PrivShare => lamport_wrapper::share_is_used::<Shake256Digest>(share),
         _ => return Err(SignError::NotSigningKey.into()),
     }
     .map_err(|e| SignError::SigningFailed(e).into())
@@ -606,24 +699,54 @@ impl<'a> FingerprintView for View<'a> {
 }
 
 impl<'a> SignView for View<'a> {
-    fn sign(&self, msg: &[u8], combined: bool, _scheme: Option<u8>) -> Result<ms::Multisig, Error> {
+    /// Not supported for plain Lamport keys: every key is ONE-TIME. Signing
+    /// through `sign` cannot hand back the spent state, so a caller that kept
+    /// only the signature could collect two signatures under one key. Use
+    /// [`SignView::sign_advance`], which returns the signature and the
+    /// advanced (spent) key together.
+    fn sign(
+        &self,
+        _msg: &[u8],
+        _combined: bool,
+        _scheme: Option<u8>,
+    ) -> Result<ms::Multisig, Error> {
+        Err(Error::UnsupportedAlgorithm(
+            "plain Lamport keys are one-time; use sign_advance to sign and persist the spent \
+             key state"
+                .into(),
+        ))
+    }
+
+    /// Sign `msg` with the one-time key, returning the Multisig AND the
+    /// advanced (spent) Multikey. The caller MUST persist the advanced key so
+    /// the one-time key is never reused. A persisted spent key — full key or
+    /// share — rejects further advances with a structured error.
+    fn sign_advance(
+        &self,
+        msg: &[u8],
+        combined: bool,
+        _scheme: Option<u8>,
+    ) -> Result<(ms::Multisig, Multikey), Error> {
         let codec = self.mk.codec;
         let key_bytes = {
             let kd = dispatch_data_view(self.mk)?;
             kd.key_bytes()?
         };
-        // A private-key SHARE signs to a signature SHARE; a full private key
-        // signs to a complete Lamport signature.
-        let (sig, out_codec) = if is_lamport_priv_share(codec) {
-            (
-                share_sign_bytes(codec, key_bytes.as_slice(), msg)?,
-                share_sig_codec(codec)?,
-            )
+        // A private-key SHARE is itself one-time: it signs its own one-time
+        // values and returns the share with its used flag set, which the
+        // caller MUST persist.
+        let (sig, out_codec, advanced) = if is_lamport_priv_share(codec) {
+            if is_share_used_bytes(codec, key_bytes.as_slice())? {
+                return Err(SignError::SpentSigningKey.into());
+            }
+            let (sig, advanced) = share_sign_advance_bytes(codec, key_bytes.as_slice(), msg)?;
+            (sig, share_sig_codec(codec)?, advanced)
         } else if is_lamport_priv(codec) {
-            (
-                sign_bytes(codec, key_bytes.as_slice(), msg)?,
-                sig_codec(codec)?,
-            )
+            if is_used_bytes(codec, key_bytes.as_slice())? {
+                return Err(SignError::SpentSigningKey.into());
+            }
+            let (sig, advanced) = sign_advance_bytes(codec, key_bytes.as_slice(), msg)?;
+            (sig, sig_codec(codec)?, advanced)
         } else {
             return Err(SignError::NotSigningKey.into());
         };
@@ -631,7 +754,11 @@ impl<'a> SignView for View<'a> {
         if combined {
             msb = msb.with_message_bytes(&msg);
         }
-        Ok(msb.try_build()?)
+        let advanced_mk = Builder::new(codec)
+            .with_comment(&self.mk.comment)
+            .with_key_bytes(&advanced)
+            .try_build()?;
+        Ok((msb.try_build()?, advanced_mk))
     }
 }
 
@@ -760,8 +887,11 @@ impl<'a> ThresholdView for View<'a> {
     }
 }
 
-pub(crate) fn generate_private_key(codec: Codec) -> Result<Zeroizing<Vec<u8>>, Error> {
-    let (_pk, sk) = keypair(codec)?;
+pub(crate) fn generate_private_key(
+    codec: Codec,
+    rng: &mut impl CryptoRng,
+) -> Result<Zeroizing<Vec<u8>>, Error> {
+    let (_pk, sk) = keypair(codec, rng)?;
     Ok(sk)
 }
 
@@ -799,11 +929,11 @@ mod tests {
                 .unwrap();
 
             let msg = b"lamport multikey message";
-            let ms = ViewBuilder::new(&sk)
+            let (ms, _spent) = ViewBuilder::new(&sk)
                 .sign()
                 .build()
                 .unwrap()
-                .sign(msg, false, None)
+                .sign_advance(msg, false, None)
                 .unwrap();
             ViewBuilder::new(&pk)
                 .verify()
@@ -820,6 +950,105 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    /// MK-01: a plain Lamport key is ONE-TIME. The plain `sign` surface
+    /// refuses — signing through it cannot hand back the spent state, so a
+    /// caller could collect two signatures under one key. The only signing
+    /// path is `sign_advance`, which returns the signature and the advanced
+    /// (spent) key in one unit, and a persisted spent key rejects further
+    /// advances.
+    #[test]
+    fn test_plain_lamport_sign_refuses_and_sign_advances() {
+        let mut rng = rand::rng();
+        let sk = MkBuilder::new_from_random_bytes(Codec::LamportSha3512Priv, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let pk = ViewBuilder::new(&sk)
+            .conv()
+            .build()
+            .unwrap()
+            .to_public_key()
+            .unwrap();
+        let msg = b"one-time lamport message";
+
+        // `sign` refuses the one-time key
+        let err = ViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign(msg, false, None)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(err, Error::UnsupportedAlgorithm(_)),
+            "plain Lamport sign must refuse, got: {err}"
+        );
+
+        // `sign_advance` signs and returns the spent key in one unit
+        let (ms, advanced) = ViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(msg, false, None)
+            .unwrap();
+        ViewBuilder::new(&pk)
+            .verify()
+            .build()
+            .unwrap()
+            .verify(&ms, Some(msg))
+            .unwrap();
+
+        // the persisted spent key rejects further advances
+        let err = ViewBuilder::new(&advanced)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(msg, false, None)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(err, Error::Sign(SignError::SpentSigningKey)),
+            "an advanced plain Lamport key is spent, got: {err}"
+        );
+
+        // the share surface refuses, advances, and spends the same way
+        let shares = ViewBuilder::new(&sk)
+            .threshold()
+            .build()
+            .unwrap()
+            .split(2, 3)
+            .unwrap();
+        let err = ViewBuilder::new(&shares[0])
+            .sign()
+            .build()
+            .unwrap()
+            .sign(msg, false, None)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(err, Error::UnsupportedAlgorithm(_)),
+            "plain Lamport share sign must refuse, got: {err}"
+        );
+        let advanced_share = ViewBuilder::new(&shares[1])
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(msg, false, None)
+            .unwrap()
+            .1;
+        let err = ViewBuilder::new(&advanced_share)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(msg, false, None)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(err, Error::Sign(SignError::SpentSigningKey)),
+            "an advanced plain Lamport share is spent, got: {err}"
+        );
     }
 
     #[test]
@@ -856,18 +1085,19 @@ mod tests {
                 .is_secret_key_share()
         );
 
-        // any two shareholders each produce a signature share
-        let share_sig_a = ViewBuilder::new(&shares[0])
+        // any two shareholders each produce a signature share; each signing
+        // consumes its share's one-time values, so both advance
+        let (share_sig_a, _spent_a) = ViewBuilder::new(&shares[0])
             .sign()
             .build()
             .unwrap()
-            .sign(msg, false, None)
+            .sign_advance(msg, false, None)
             .unwrap();
-        let share_sig_c = ViewBuilder::new(&shares[2])
+        let (share_sig_c, _spent_c) = ViewBuilder::new(&shares[2])
             .sign()
             .build()
             .unwrap()
-            .sign(msg, false, None)
+            .sign_advance(msg, false, None)
             .unwrap();
         assert_eq!(share_sig_a.codec(), Codec::LamportSha3256SigShare);
 
@@ -902,5 +1132,86 @@ mod tests {
             .unwrap()
             .verify(&combined, Some(msg))
             .unwrap();
+    }
+
+    /// MK-11: the lamport-family keygen arms route the caller rng through,
+    /// so identically-seeded generators mint identical keys. With the
+    /// defect, each arm ignores the rng and draws from the thread rng, so
+    /// the same seed yields different keys and no seed contract holds.
+    #[test]
+    fn test_keygen_honors_a_seeded_rng() {
+        use rand::SeedableRng;
+
+        // plain Lamport: one sha3-256 chain set
+        let mut a = rand::rngs::StdRng::seed_from_u64(7);
+        let mut b = rand::rngs::StdRng::seed_from_u64(7);
+        let ka = MkBuilder::new_from_random_bytes(Codec::LamportSha3256Priv, &mut a)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let kb = MkBuilder::new_from_random_bytes(Codec::LamportSha3256Priv, &mut b)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let wa = Vec::<u8>::from(&ka);
+        let wb = Vec::<u8>::from(&kb);
+        assert!(
+            wa == wb,
+            "identically-seeded sha3-256 lamport keygen must mint one key \
+             ({} vs {} bytes)",
+            wa.len(),
+            wb.len()
+        );
+
+        // merkle Lamport: depth-1 default tree
+        let mut a = rand::rngs::StdRng::seed_from_u64(7);
+        let mut b = rand::rngs::StdRng::seed_from_u64(7);
+        let ka = MkBuilder::new_from_random_bytes(Codec::LamportMerkleSha3256Priv, &mut a)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let kb = MkBuilder::new_from_random_bytes(Codec::LamportMerkleSha3256Priv, &mut b)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let wa = Vec::<u8>::from(&ka);
+        let wb = Vec::<u8>::from(&kb);
+        assert!(
+            wa == wb,
+            "identically-seeded merkle-lamport keygen must mint one key \
+             ({} vs {} bytes)",
+            wa.len(),
+            wb.len()
+        );
+    }
+
+    /// MK-11, XMSS probe: the stateful keygen arm ignores the caller rng
+    /// exactly like the plain arm — KeyPair::generate draws the thread rng.
+    /// Merging both mints into one assert keeps the (slow) second mint on
+    /// the seeded path only after a first failure would have sunk the test.
+    #[cfg(all(feature = "xmss", not(feature = "pqc")))]
+    #[test]
+    fn test_keygen_honors_a_seeded_rng_xmss() {
+        use rand::SeedableRng;
+
+        let mut a = rand::rngs::StdRng::seed_from_u64(7);
+        let mut b = rand::rngs::StdRng::seed_from_u64(7);
+        let ka = MkBuilder::new_from_random_bytes(Codec::XmssSha210256Priv, &mut a)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let kb = MkBuilder::new_from_random_bytes(Codec::XmssSha210256Priv, &mut b)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let wa = Vec::<u8>::from(&ka);
+        let wb = Vec::<u8>::from(&kb);
+        assert!(
+            wa == wb,
+            "identically-seeded XMSS-SHA2_10_256 keygen must mint one key \
+             ({} vs {} bytes)",
+            wa.len(),
+            wb.len()
+        );
     }
 }

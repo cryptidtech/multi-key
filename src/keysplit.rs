@@ -28,6 +28,8 @@ use multi_codec::Codec;
 use multi_trait::{EncodeIntoBuffer, TryDecodeFrom};
 use multi_util::{CodecInfo, Varbytes, Varuint};
 use rand_core::CryptoRng;
+use std::fmt;
+use subtle::{Choice, ConstantTimeEq};
 use vsss_rs::Gf256;
 use zeroize::Zeroizing;
 
@@ -118,7 +120,7 @@ pub(crate) fn scheme_from_body(bytes: &[u8]) -> Result<Scheme, Error> {
 /// schema: the standalone sealed form is `DualPayload`'s `VbareValue` impl
 /// (the `vbare` feature), and with the `multiformats` form the standalone
 /// wrap is [`dual_payload_multiformats`].
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone)]
 pub struct DualPayload {
     /// the share identifier of the Feldman share, as the big-endian scalar
     /// representation bytes
@@ -130,8 +132,40 @@ pub struct DualPayload {
     pub verifiers: Vec<Vec<u8>>,
 }
 
+impl fmt::Debug for DualPayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DualPayload")
+            .field(
+                "identifier",
+                &format_args!("[REDACTED {} bytes]", self.identifier.len()),
+            )
+            .field(
+                "value",
+                &format_args!("[REDACTED {} bytes]", self.value.len()),
+            )
+            .field("verifiers", &self.verifiers.len())
+            .finish()
+    }
+}
+
+impl ConstantTimeEq for DualPayload {
+    /// Compares two Feldman duals through their bodies, in constant time
+    /// (MK-07).
+    ///
+    /// The derived [`PartialEq`] short-circuits on the first differing
+    /// byte, which leaks timing information when the secret scalar share
+    /// bytes are compared in a security-sensitive context. The body
+    /// carries the same bytes both wire forms of the crate seal: the
+    /// length-prefixed identifier and value, and the commitment list.
+    fn ct_eq(&self, other: &Self) -> Choice {
+        let a = Zeroizing::new(dual_payload_body(self));
+        let b = Zeroizing::new(dual_payload_body(other));
+        a.ct_eq(&b)
+    }
+}
+
 /// The payload stored in a `Codec::KeySplitShare` Multikey's key data.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone)]
 pub struct SharePayload {
     /// the original (split) key's codec, as its multicodec code
     pub codec: u64,
@@ -151,6 +185,61 @@ pub struct SharePayload {
     /// the Feldman dual of an Ed25519/X25519 seed share, present only when
     /// the scheme is gf256 and the split key is one of those two codecs
     pub dual: Option<DualPayload>,
+}
+
+impl fmt::Debug for SharePayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SharePayload")
+            .field("codec", &self.codec)
+            .field("threshold", &self.threshold)
+            .field("limit", &self.limit)
+            .field("scheme", &self.scheme)
+            .field(
+                "identifier",
+                &format_args!("[REDACTED {} bytes]", self.identifier.len()),
+            )
+            .field(
+                "value",
+                &format_args!("[REDACTED {} bytes]", self.value.len()),
+            )
+            .field("verifiers", &self.verifiers.as_ref().map(Vec::len))
+            .field("dual", &self.dual)
+            .finish()
+    }
+}
+
+impl ConstantTimeEq for SharePayload {
+    /// Compares two share payloads through their sealed bodies, in
+    /// constant time (MK-07).
+    ///
+    /// The derived [`PartialEq`] short-circuits on the first differing
+    /// byte, which leaks timing information when the share value is
+    /// compared in a security-sensitive context. The body carries the
+    /// same bytes both wire forms of the crate seal, so comparing the
+    /// bodies is comparing the payloads.
+    ///
+    /// # The compare and clone contract of a share payload
+    ///
+    /// Compare two payloads only through this impl — the type carries no
+    /// [`PartialEq`] to short-circuit on, and the crate compares its whole
+    /// keys the same way (the [`ConstantTimeEq`] impl of
+    /// [`Multikey`](crate::Multikey), R7). The fields this impl reaches sit
+    /// in [`Zeroizing`] buffers, but the *comment* metadata of the wrapped
+    /// key kind is a plain `String` the crate does not zeroize on drop
+    /// (see the `Multikey::comment` docs, audit R6): a caller that puts
+    /// sensitive material there zeroizes it before it leaves scope.
+    ///
+    /// [`Clone`] copies the secret bytes into fresh [`Zeroizing`] buffers
+    /// and wipes them on its own drop, so a clone is an independent key
+    /// with its own lifetime: keep it, compare it with this impl, or drop
+    /// it — but never assume the wipe of the original covers the copy.
+    /// The Debug of the type prints field lengths, never bytes, so logs
+    /// stay free of the material as well (MK-16).
+    fn ct_eq(&self, other: &Self) -> Choice {
+        let a = Zeroizing::new(share_payload_body(self));
+        let b = Zeroizing::new(share_payload_body(other));
+        a.ct_eq(&b)
+    }
 }
 
 /// The dual payload body: the length-prefixed identifier and value bytes and
@@ -378,6 +467,12 @@ pub(crate) fn share_payload_from_body(bytes: &[u8]) -> Result<SharePayload, Erro
     }
     if *limit == 0 {
         return Err(err("the share payload limit is zero"));
+    }
+    if *threshold > *limit {
+        return Err(err(format!(
+            "the share payload threshold {} exceeds the limit {}",
+            *threshold, *limit
+        )));
     }
     Ok(SharePayload {
         codec: *codec,
@@ -856,13 +951,43 @@ pub fn combine(shares: &[Multikey]) -> Result<Multikey, Error> {
     }
     let payloads: Vec<SharePayload> = shares.iter().map(unwrap_share).collect::<Result<_, _>>()?;
     let first = &payloads[0];
-    if payloads
-        .iter()
-        .any(|p| p.codec != first.codec || p.scheme != first.scheme)
-    {
+
+    // MK-03: one recombination takes one contract. Every share carries the
+    // same key codec, scheme, threshold, limit, and verifier set: shares of
+    // two different splits recombine into no key at all, so the mismatch
+    // rejects before any arithmetic runs.
+    if payloads.iter().any(|p| {
+        p.codec != first.codec
+            || p.scheme != first.scheme
+            || p.threshold != first.threshold
+            || p.limit != first.limit
+            || p.verifiers != first.verifiers
+    }) {
         return Err(err("shares describe different keys"));
     }
     let codec = Codec::try_from(first.codec).map_err(err)?;
+
+    // MK-03: the identifier of a share selects its Lagrange weight, so a
+    // duplicated identifier would weight one share twice.
+    {
+        let mut seen = std::collections::BTreeSet::new();
+        for p in &payloads {
+            if !seen.insert(p.identifier.as_slice()) {
+                return Err(err("duplicate share identifier"));
+            }
+        }
+    }
+
+    // MK-03: the recombination of fewer shares than the threshold of the
+    // contract is not the key of the split: reject instead of recombining
+    // whatever the short set interpolates to.
+    if payloads.len() < usize::from(first.threshold) {
+        return Err(err(format!(
+            "the share count {} is below the threshold {}",
+            payloads.len(),
+            first.threshold
+        )));
+    }
 
     let secret: Zeroizing<Vec<u8>> = match first.scheme {
         Scheme::Feldman => {
@@ -880,6 +1005,19 @@ pub fn combine(shares: &[Multikey]) -> Result<Multikey, Error> {
             Zeroizing::new(ecc_combine(codec, &pairs)?)
         }
         Scheme::Gf256 => {
+            // MK-03: the gf256 share of a seed key (Ed25519Priv and
+            // X25519Priv) binds to its Feldman dual. The dual carries the
+            // verifiable scalar share and its commitments, so a stripped
+            // dual leaves the recombination unverifiable; the opaque
+            // post-quantum families stay verifier-free in this release and
+            // re-check in a later one (audit Appendix D).
+            if matches!(codec, Codec::Ed25519Priv | Codec::X25519Priv) {
+                for p in &payloads {
+                    if p.dual.is_none() {
+                        return Err(err("the gf256 share carries no Feldman dual"));
+                    }
+                }
+            }
             for p in &payloads {
                 if let Some(d) = &p.dual {
                     ecc_verify(codec, &d.identifier, &d.value, &d.verifiers)?;
@@ -1158,7 +1296,7 @@ mod tests {
 
         let json: Vec<Vec<u8>> = shares
             .iter()
-            .map(|s| serde_json::to_vec(s).unwrap())
+            .map(|s| serde_json::to_vec(&crate::serde::export_readable(s)).unwrap())
             .collect();
         let from_json: Vec<Multikey> = json
             .iter()
@@ -1204,11 +1342,12 @@ mod tests {
     #[test]
     fn below_threshold_does_not_recover() {
         let mk = gen_key(Codec::P256Priv);
-        let original = secret(&mk);
         let shares = split(&mk, 3, 5, rand::rng()).unwrap();
-        if let Ok(got) = combine(&shares[0..2]) {
-            assert_ne!(secret(&got), original, "under-threshold leaked the secret");
-        }
+        let err = combine(&shares[0..2]).unwrap_err().to_string();
+        assert!(
+            err.contains("below the threshold"),
+            "an under-threshold recombination is not the structured share-count rejection: {err}"
+        );
     }
 
     #[cfg(not(feature = "pqc"))]
@@ -1238,5 +1377,248 @@ mod tests {
         let mk = gen_key(Codec::P256Priv);
         assert!(split(&mk, 1, 3, rand::rng()).is_err(), "threshold < 2");
         assert!(split(&mk, 4, 3, rand::rng()).is_err(), "threshold > limit");
+    }
+
+    // ── MK-03: one recombination takes one contract ──────────────────────
+
+    /// a share Multikey rewrapped around a mutated payload body
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
+    fn rewrapped(share: &Multikey, mutate: impl FnOnce(&mut SharePayload)) -> Multikey {
+        let mut payload = unwrap_share(share).unwrap();
+        mutate(&mut payload);
+        let mut attributes = Attributes::new();
+        attributes.insert(
+            AttrId::KeyData,
+            Zeroizing::new(share_payload_body(&payload)),
+        );
+        Multikey {
+            codec: Codec::KeySplitShare,
+            comment: share.comment.clone(),
+            attributes,
+        }
+    }
+
+    /// combine a single 2-of-3 share: the share count sits below the
+    /// threshold the shares describe, so the recombination rejects
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
+    #[test]
+    fn test_combine_requires_a_threshold_count_of_shares() {
+        let mk = gen_key(Codec::Ed25519Priv);
+        let shares = split(&mk, 2, 3, rand::rng()).unwrap();
+        let err = combine(&[shares[0].clone()]).unwrap_err().to_string();
+        assert!(
+            err.contains("below the threshold"),
+            "one 2-of-3 share recombines the key without its threshold count: {err}"
+        );
+    }
+
+    /// shares that describe different split contracts (the same key at a
+    /// 2-of-3 and a 3-of-5 split) recombine under no single contract, so
+    /// the recombination rejects
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
+    #[test]
+    fn test_combine_rejects_shares_of_a_different_split_contract() {
+        let mk = gen_key(Codec::Ed25519Priv);
+        let shares23 = split(&mk, 2, 3, rand::rng()).unwrap();
+        let shares35 = split(&mk, 3, 5, rand::rng()).unwrap();
+        let err = combine(&[shares23[0].clone(), shares35[0].clone()])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("shares describe different keys"),
+            "shares of a 2-of-3 and a 3-of-5 split share one recombination: {err}"
+        );
+    }
+
+    /// two shares whose identifiers agree pick the same Lagrange weight:
+    /// the recombination of a duplicated identifier rejects
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
+    #[test]
+    fn test_combine_rejects_duplicate_share_identifiers() {
+        let mk = gen_key(Codec::Ed25519Priv);
+        let shares = split(&mk, 2, 3, rand::rng()).unwrap();
+        let identifier = unwrap_share(&shares[0]).unwrap().identifier;
+        let duplicate = rewrapped(&shares[1], move |payload| payload.identifier = identifier);
+        let err = combine(&[shares[0].clone(), duplicate])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("duplicate share identifier"),
+            "a duplicated share identifier recombines twice: {err}"
+        );
+    }
+
+    /// the decoded share payload rejects a threshold above the limit: no
+    /// payload of `t`-of-`n` with `t > n` decodes
+    #[test]
+    fn test_share_payload_decode_rejects_a_threshold_above_the_limit() {
+        let payload = SharePayload {
+            codec: u64::from(Codec::P256Priv),
+            threshold: 3,
+            limit: 2,
+            scheme: Scheme::Gf256,
+            identifier: vec![0x01],
+            value: Zeroizing::new(vec![0x02; 32]),
+            verifiers: None,
+            dual: None,
+        };
+        let body = Zeroizing::new(share_payload_body(&payload));
+        let err = share_payload_from_body(body.as_slice())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("exceeds the limit"),
+            "a 3-of-2 share payload decodes: {err}"
+        );
+    }
+
+    /// the sealed VBARE decode of the share payload carries the same
+    /// threshold-above-the-limit rejection
+    #[cfg(feature = "vbare")]
+    #[test]
+    fn test_the_sealed_share_payload_decodes_no_threshold_above_the_limit() {
+        use multi_util::serde::vbare::VbareValue;
+
+        let payload = SharePayload {
+            codec: u64::from(Codec::P256Priv),
+            threshold: 3,
+            limit: 2,
+            scheme: Scheme::Gf256,
+            identifier: vec![0x01],
+            value: Zeroizing::new(vec![0x02; 32]),
+            verifiers: None,
+            dual: None,
+        };
+        let sealed = VbareValue::seal(&payload).unwrap();
+        let err = SharePayload::open(&sealed).unwrap_err().to_string();
+        assert!(
+            err.contains("exceeds the limit"),
+            "a 3-of-2 share payload decodes through its sealed form: {err}"
+        );
+    }
+
+    /// the gf256 share of a seed key binds to its Feldman dual: a share
+    /// without the dual carries no verifier, so the recombination rejects
+    /// instead of restoring over an unverified share
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
+    #[test]
+    fn test_combine_requires_a_feldman_dual_on_a_seed_share() {
+        let mk = gen_key(Codec::Ed25519Priv);
+        let shares = split(&mk, 2, 3, rand::rng()).unwrap();
+        let stripped = [
+            rewrapped(&shares[0], |payload| payload.dual = None),
+            rewrapped(&shares[1], |payload| payload.dual = None),
+        ];
+        let err = combine(&stripped).unwrap_err().to_string();
+        assert!(
+            err.contains("carries no Feldman dual"),
+            "dual-less gf256 shares recombine without their verifier: {err}"
+        );
+    }
+
+    // ── MK-16: the secret payloads never print their bytes ───────────────
+
+    /// a share payload the Debug assertions build
+    fn debug_share_payload() -> SharePayload {
+        SharePayload {
+            codec: u64::from(Codec::P256Priv),
+            threshold: 2,
+            limit: 3,
+            scheme: Scheme::Feldman,
+            identifier: vec![0x01; 32],
+            value: Zeroizing::new(vec![0x02; 32]),
+            verifiers: Some(vec![vec![0x03; 33]]),
+            dual: None,
+        }
+    }
+
+    /// the Debug of a share payload redacts the share material: the
+    /// identifier and the share value print their lengths, never their
+    /// bytes
+    #[test]
+    fn test_share_payload_debug_redacts_the_share_material() {
+        let dbg = format!("{:?}", debug_share_payload());
+        assert!(
+            dbg.contains("[REDACTED"),
+            "the share payload debug prints unredacted share material: {dbg}"
+        );
+        assert!(
+            !dbg.contains("[1, 1"),
+            "the share payload debug prints the identifier bytes: {dbg}"
+        );
+        assert!(
+            !dbg.contains("[2, 2"),
+            "the share payload debug prints the share value bytes: {dbg}"
+        );
+    }
+
+    /// the Debug of a Feldman dual payload redacts the scalar material:
+    /// the identifier and the scalar share print their lengths, never
+    /// their bytes, and the commitments print their count
+    #[test]
+    fn test_dual_payload_debug_redacts_the_scalar_material() {
+        let dual = DualPayload {
+            identifier: vec![0x04; 32],
+            value: Zeroizing::new(vec![0x05; 32]),
+            verifiers: vec![vec![0x06; 33]],
+        };
+        let dbg = format!("{dual:?}");
+        assert!(
+            dbg.contains("[REDACTED"),
+            "the dual payload debug prints unredacted scalar material: {dbg}"
+        );
+        assert!(
+            !dbg.contains("[4, 4"),
+            "the dual payload debug prints the identifier bytes: {dbg}"
+        );
+        assert!(
+            !dbg.contains("[5, 5"),
+            "the dual payload debug prints the scalar share bytes: {dbg}"
+        );
+    }
+    /// the constant-time equality of two share payloads compares them
+    /// through their sealed bodies and never short-circuits on the first
+    /// unequal byte of the secret material
+    #[test]
+    fn test_share_payload_ct_eq_compares_through_the_body() {
+        use subtle::ConstantTimeEq;
+
+        let payload = debug_share_payload();
+        let same = payload.clone();
+        assert!(
+            bool::from(payload.ct_eq(&same)),
+            "two equal share payloads ct-compare unequal"
+        );
+        let mut other = payload.clone();
+        other.value = Zeroizing::new(vec![0x09; 32]);
+        assert!(
+            !bool::from(payload.ct_eq(&other)),
+            "two unequal share payloads ct-compare equal"
+        );
+    }
+
+    /// the constant-time equality of two Feldman duals compares them
+    /// through their bodies and never short-circuits on the secret scalar
+    /// share bytes
+    #[test]
+    fn test_dual_payload_ct_eq_compares_through_the_body() {
+        use subtle::ConstantTimeEq;
+
+        let dual = DualPayload {
+            identifier: vec![0x04; 32],
+            value: Zeroizing::new(vec![0x05; 32]),
+            verifiers: vec![vec![0x06; 33]],
+        };
+        let same = dual.clone();
+        assert!(
+            bool::from(dual.ct_eq(&same)),
+            "two equal duals ct-compare unequal"
+        );
+        let mut other = dual.clone();
+        other.value = Zeroizing::new(vec![0x09; 32]);
+        assert!(
+            !bool::from(dual.ct_eq(&other)),
+            "two unequal duals ct-compare equal"
+        );
     }
 }

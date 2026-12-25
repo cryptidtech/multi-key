@@ -14,6 +14,7 @@ use multi_codec::Codec;
 use multi_hash::{Multihash, mh};
 use multi_sig::{Multisig, ViewBuilder, ms};
 use multi_trait::TryDecodeFrom;
+use multi_util::CodecInfo;
 use multi_util::Varuint;
 use zeroize::Zeroizing;
 
@@ -176,11 +177,12 @@ impl<'a> ConvView for View<'a> {
         };
 
         // build an Ed25519 signing key so that we can derive the verifying key
-        let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice()[..SECRET_KEY_LENGTH]
-            .try_into()
-            .map_err(|_| {
-                ConversionsError::SecretKeyFailure("failed to get secret key bytes".to_string())
-            })?;
+        let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice().try_into().map_err(|_| {
+            ConversionsError::SecretKeyFailure(format!(
+                "short or overlong Ed25519 secret key: expected {SECRET_KEY_LENGTH} bytes, got {}",
+                secret_bytes.len()
+            ))
+        })?;
         let secret_key = SigningKey::from_bytes(&bytes);
         // get the public key and build a Multikey out of it
         let public_key = secret_key.verifying_key();
@@ -201,10 +203,11 @@ impl<'a> ConvView for View<'a> {
         };
 
         // get the key bytes in a fix length slice
-        let bytes: [u8; PUBLIC_KEY_LENGTH] = key_bytes.as_slice()[..PUBLIC_KEY_LENGTH]
-            .try_into()
-            .map_err(|_| {
-            ConversionsError::PublicKeyFailure("failed to get key bytes".to_string())
+        let bytes: [u8; PUBLIC_KEY_LENGTH] = key_bytes.as_slice().try_into().map_err(|_| {
+            ConversionsError::PublicKeyFailure(format!(
+                "short or overlong Ed25519 public key: expected {PUBLIC_KEY_LENGTH} bytes, got {}",
+                key_bytes.len()
+            ))
         })?;
 
         Ok(ssh_key::PublicKey::new(
@@ -222,19 +225,22 @@ impl<'a> ConvView for View<'a> {
         };
 
         // build an Ed25519 signing key so that we can derive the verifying key
-        let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice()[..SECRET_KEY_LENGTH]
-            .try_into()
-            .map_err(|_| {
-                ConversionsError::SecretKeyFailure("failed to get secret key bytes".to_string())
-            })?;
+        let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice().try_into().map_err(|_| {
+            ConversionsError::SecretKeyFailure(format!(
+                "short or overlong Ed25519 secret key: expected {SECRET_KEY_LENGTH} bytes, got {}",
+                secret_bytes.len()
+            ))
+        })?;
 
         let pk = self.to_public_key()?;
         let data = dispatch_data_view(&pk)?;
-        let public_bytes: [u8; PUBLIC_KEY_LENGTH] = data.key_bytes()?.as_slice()
-            [..PUBLIC_KEY_LENGTH]
-            .try_into()
-            .map_err(|_| {
-                ConversionsError::PublicKeyFailure("failed to get public key bytes".to_string())
+        let public_raw = data.key_bytes()?;
+        let public_bytes: [u8; PUBLIC_KEY_LENGTH] =
+            public_raw.as_slice().try_into().map_err(|_| {
+                ConversionsError::PublicKeyFailure(format!(
+                    "short or overlong Ed25519 public key: expected {PUBLIC_KEY_LENGTH} bytes, got {}",
+                    public_raw.len()
+                ))
             })?;
 
         Ok(ssh_key::PrivateKey::new(
@@ -265,10 +271,12 @@ impl<'a> SignView for View<'a> {
 
         let secret_key = {
             // build an Ed25519 signing key so that we can derive the verifying key
-            let bytes: [u8; SECRET_KEY_LENGTH] = secret_bytes.as_slice()[..SECRET_KEY_LENGTH]
-                .try_into()
-                .map_err(|_| {
-                    ConversionsError::SecretKeyFailure("failed to get secret key bytes".to_string())
+            let bytes: [u8; SECRET_KEY_LENGTH] =
+                secret_bytes.as_slice().try_into().map_err(|_| {
+                    ConversionsError::SecretKeyFailure(format!(
+                        "short or overlong Ed25519 secret key: expected {SECRET_KEY_LENGTH} bytes, got {}",
+                        secret_bytes.len()
+                    ))
                 })?;
 
             SigningKey::from_bytes(&bytes)
@@ -290,6 +298,16 @@ impl<'a> SignView for View<'a> {
 impl<'a> VerifyView for View<'a> {
     /// try to verify a Multisig using the Multikey
     fn verify(&self, multisig: &Multisig, msg: Option<&[u8]>) -> Result<(), Error> {
+        // MK-09: bind the codec pair. A signature under another scheme's
+        // codec rejects even when the byte shapes agree.
+        if multisig.codec() != Codec::EddsaMsig {
+            return Err(VerifyError::MismatchedSignatureCodec {
+                signature: multisig.codec(),
+                key: self.mk.codec,
+            }
+            .into());
+        }
+
         let pubmk = public_form(self.mk)?;
 
         // get the secret key bytes
@@ -300,10 +318,11 @@ impl<'a> VerifyView for View<'a> {
         };
 
         // build an Ed25519 verifying key so that we can derive the verifying key
-        let bytes: [u8; PUBLIC_KEY_LENGTH] = key_bytes.as_slice()[..PUBLIC_KEY_LENGTH]
-            .try_into()
-            .map_err(|_| {
-            ConversionsError::PublicKeyFailure("failed to get public key bytes".to_string())
+        let bytes: [u8; PUBLIC_KEY_LENGTH] = key_bytes.as_slice().try_into().map_err(|_| {
+            ConversionsError::PublicKeyFailure(format!(
+                "short or overlong Ed25519 public key: expected {PUBLIC_KEY_LENGTH} bytes, got {}",
+                key_bytes.len()
+            ))
         })?;
 
         // create the verifying key
@@ -332,5 +351,284 @@ impl<'a> VerifyView for View<'a> {
             .map_err(|e| VerifyError::BadSignature(e.to_string()))?;
 
         Ok(())
+    }
+}
+
+// every test here drives view dispatch on classical-codec keys, which the
+// pqc profile refuses, so the whole module is the not-pqc test surface
+#[cfg(all(test, not(feature = "pqc")))]
+mod tests {
+    use super::*;
+    use crate::ViewBuilder as MkViewBuilder;
+    use multi_sig::views::bls12381::SchemeTypeId;
+    use multi_util::CodecInfo;
+
+    /// MK-02: a Multikey whose KeyData attribute carries fewer bytes than
+    /// its codec defines must surface a structured conversion error at
+    /// every fixed-width attribute read — never a slice panic (DoS) and
+    /// never a silent truncation.
+    // the short-key subjects are classical-codec keys, so the pqc profile
+    // refuses their view dispatch before any conversion can run
+    #[cfg(not(feature = "pqc"))]
+    #[test]
+    fn test_short_key_data_is_a_structured_error() {
+        // Ed25519Priv with a 16-byte KeyData: the conversion and sign
+        // paths refuse instead of panicking on the 32-byte slice.
+        let short_priv = Builder::new(Codec::Ed25519Priv)
+            .with_key_bytes(&[7u8; 16])
+            .try_build()
+            .unwrap();
+        assert!(
+            matches!(
+                MkViewBuilder::new(&short_priv)
+                    .conv()
+                    .build()
+                    .unwrap()
+                    .to_public_key(),
+                Err(Error::Conversions(ConversionsError::SecretKeyFailure(_)))
+            ),
+            "short Ed25519 secret key must be a structured error"
+        );
+        assert!(
+            matches!(
+                MkViewBuilder::new(&short_priv)
+                    .sign()
+                    .build()
+                    .unwrap()
+                    .sign(b"m", false, None),
+                Err(Error::Conversions(ConversionsError::SecretKeyFailure(_)))
+            ),
+            "short Ed25519 secret key must refuse to sign"
+        );
+
+        // Ed25519Pub with a 16-byte KeyData: the verify path refuses.
+        let short_pub = Builder::new(Codec::Ed25519Pub)
+            .with_key_bytes(&[7u8; 16])
+            .try_build()
+            .unwrap();
+        let ms = ms::Builder::new(Codec::EddsaMsig)
+            .with_signature_bytes(&[7u8; 64])
+            .try_build()
+            .unwrap();
+        assert!(
+            matches!(
+                MkViewBuilder::new(&short_pub)
+                    .verify()
+                    .build()
+                    .unwrap()
+                    .verify(&ms, Some(b"m")),
+                Err(Error::Conversions(ConversionsError::PublicKeyFailure(_)))
+            ),
+            "short Ed25519 public key must be a structured error"
+        );
+
+        // secp256k1 with a 20-byte KeyData: the conversion path refuses.
+        let short_priv = Builder::new(Codec::Secp256K1Priv)
+            .with_key_bytes(&[7u8; 20])
+            .try_build()
+            .unwrap();
+        assert!(
+            matches!(
+                MkViewBuilder::new(&short_priv)
+                    .conv()
+                    .build()
+                    .unwrap()
+                    .to_public_key(),
+                Err(Error::Conversions(ConversionsError::SecretKeyFailure(_)))
+            ),
+            "short secp256k1 secret key must be a structured error"
+        );
+
+        // BLS12-381 G1 with a 24-byte KeyData: the conversion path refuses.
+        let short_priv = Builder::new(Codec::Bls12381G1Priv)
+            .with_key_bytes(&[7u8; 24])
+            .try_build()
+            .unwrap();
+        assert!(
+            matches!(
+                MkViewBuilder::new(&short_priv)
+                    .conv()
+                    .build()
+                    .unwrap()
+                    .to_public_key(),
+                Err(Error::Conversions(ConversionsError::SecretKeyFailure(_)))
+            ),
+            "short BLS12-381 secret key must be a structured error"
+        );
+
+        // A BLS12-381 G1 signature payload shorter than the 48-byte group
+        // encoding rejects as a bad signature instead of slicing.
+        let mut rng = rand::rng();
+        let sk = Builder::new_from_random_bytes(Codec::Bls12381G1Priv, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let pk = MkViewBuilder::new(&sk)
+            .conv()
+            .build()
+            .unwrap()
+            .to_public_key()
+            .unwrap();
+        let real = MkViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign(b"m", false, Some(SchemeTypeId::ProofOfPossession.code()))
+            .unwrap();
+        let scheme = ViewBuilder::new(&real)
+            .attr()
+            .build()
+            .unwrap()
+            .scheme()
+            .unwrap();
+        let short_sig = ms::Builder::new(real.codec())
+            .with_scheme(scheme)
+            .with_signature_bytes(&[7u8; 10])
+            .try_build()
+            .unwrap();
+        assert!(
+            matches!(
+                MkViewBuilder::new(&pk)
+                    .verify()
+                    .build()
+                    .unwrap()
+                    .verify(&short_sig, Some(b"m")),
+                Err(Error::Verify(VerifyError::BadSignature(_)))
+            ),
+            "a short BLS12-381 signature payload must reject as bad signature"
+        );
+    }
+
+    /// MK-09: verify binds the declared signature codec to the verified
+    /// key's scheme. A valid signature relabeled with another scheme's
+    /// multisig codec rejects instead of accepting on byte shape alone;
+    /// the canonically coded signature still verifies.
+    // the Ed25519 and secp256k1 legs drive view dispatch on classical-codec
+    // keys, so the pqc profile refuses them before the codec pair binds
+    #[cfg(all(
+        not(feature = "pqc"),
+        feature = "secp256k1",
+        feature = "xmss",
+        feature = "ml-dsa"
+    ))]
+    #[test]
+    fn test_verify_rejects_a_relabeled_signature() {
+        let mut rng = rand::rng();
+
+        // relabel a Multisig's codec, keeping its signature bytes
+        let relabel = |ms: &Multisig, codec: Codec| -> Multisig {
+            let bytes = ViewBuilder::new(ms)
+                .data()
+                .build()
+                .unwrap()
+                .sig_bytes()
+                .unwrap();
+            ms::Builder::new(codec)
+                .with_signature_bytes(&bytes)
+                .try_build()
+                .unwrap()
+        };
+
+        // Ed25519: a valid 64-byte signature relabeled Es256KMsig
+        let sk = Builder::new_from_random_bytes(Codec::Ed25519Priv, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let pk = MkViewBuilder::new(&sk)
+            .conv()
+            .build()
+            .unwrap()
+            .to_public_key()
+            .unwrap();
+        let vc = MkViewBuilder::new(&pk).verify().build().unwrap();
+        let ms = MkViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign(b"m", false, None)
+            .unwrap();
+        vc.verify(&ms, Some(b"m")).unwrap();
+        let res = vc.verify(&relabel(&ms, Codec::Es256KMsig), Some(b"m"));
+        assert!(
+            res.is_err(),
+            "an Es256KMsig-labeled signature must not verify under Ed25519, got {res:?}"
+        );
+
+        // secp256k1: a valid 64-byte signature relabeled EddsaMsig
+        let sk = Builder::new_from_random_bytes(Codec::Secp256K1Priv, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let pk = MkViewBuilder::new(&sk)
+            .conv()
+            .build()
+            .unwrap()
+            .to_public_key()
+            .unwrap();
+        let vc = MkViewBuilder::new(&pk).verify().build().unwrap();
+        let ms = MkViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign(b"m", false, None)
+            .unwrap();
+        vc.verify(&ms, Some(b"m")).unwrap();
+        let res = vc.verify(&relabel(&ms, Codec::EddsaMsig), Some(b"m"));
+        assert!(
+            res.is_err(),
+            "an EddsaMsig-labeled signature must not verify under secp256k1, got {res:?}"
+        );
+
+        // XMSS: the same chain signature relabeled with the taller tree's
+        // codec must refuse; the canonical codec still verifies. XMSS is
+        // stateful, so the signature must come off the sign_advance path.
+        let sk = Builder::new_from_random_bytes(Codec::XmssSha210256Priv, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let pk = MkViewBuilder::new(&sk)
+            .conv()
+            .build()
+            .unwrap()
+            .to_public_key()
+            .unwrap();
+        let vc = MkViewBuilder::new(&pk).verify().build().unwrap();
+        let (ms, _advanced) = MkViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign_advance(b"m", false, None)
+            .unwrap();
+        vc.verify(&ms, Some(b"m")).unwrap();
+        let res = vc.verify(&relabel(&ms, Codec::XmssSha216256Msig), Some(b"m"));
+        assert!(
+            res.is_err(),
+            "a XmssSha216256Msig-labeled signature must not verify under XmssSha210256, got {res:?}"
+        );
+
+        // ML-DSA: a valid 65-family signature relabeled EddsaMsig
+        let sk = Builder::new_from_random_bytes(Codec::MlDsa65Priv, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+        let pk = MkViewBuilder::new(&sk)
+            .conv()
+            .build()
+            .unwrap()
+            .to_public_key()
+            .unwrap();
+        let vc = MkViewBuilder::new(&pk).verify().build().unwrap();
+        let ms = MkViewBuilder::new(&sk)
+            .sign()
+            .build()
+            .unwrap()
+            .sign(b"m", false, None)
+            .unwrap();
+        vc.verify(&ms, Some(b"m")).unwrap();
+        let res = vc.verify(&relabel(&ms, Codec::EddsaMsig), Some(b"m"));
+        assert!(
+            res.is_err(),
+            "an EddsaMsig-labeled signature must not verify under ML-DSA-65, got {res:?}"
+        );
     }
 }
