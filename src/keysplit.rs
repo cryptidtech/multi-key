@@ -120,7 +120,7 @@ pub(crate) fn scheme_from_body(bytes: &[u8]) -> Result<Scheme, Error> {
 /// schema: the standalone sealed form is `DualPayload`'s `VbareValue` impl
 /// (the `vbare` feature), and with the `multiformats` form the standalone
 /// wrap is [`dual_payload_multiformats`].
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Clone)]
 pub struct DualPayload {
     /// the share identifier of the Feldman share, as the big-endian scalar
     /// representation bytes
@@ -145,6 +145,22 @@ impl fmt::Debug for DualPayload {
             )
             .field("verifiers", &self.verifiers.len())
             .finish()
+    }
+}
+
+impl ConstantTimeEq for DualPayload {
+    /// Compares two Feldman duals through their bodies, in constant time
+    /// (MK-07).
+    ///
+    /// The derived [`PartialEq`] short-circuits on the first differing
+    /// byte, which leaks timing information when the secret scalar share
+    /// bytes are compared in a security-sensitive context. The body
+    /// carries the same bytes both wire forms of the crate seal: the
+    /// length-prefixed identifier and value, and the commitment list.
+    fn ct_eq(&self, other: &Self) -> Choice {
+        let a = Zeroizing::new(dual_payload_body(self));
+        let b = Zeroizing::new(dual_payload_body(other));
+        a.ct_eq(&b)
     }
 }
 
@@ -1578,6 +1594,31 @@ mod tests {
         assert!(
             !bool::from(payload.ct_eq(&other)),
             "two unequal share payloads ct-compare equal"
+        );
+    }
+
+    /// the constant-time equality of two Feldman duals compares them
+    /// through their bodies and never short-circuits on the secret scalar
+    /// share bytes
+    #[test]
+    fn test_dual_payload_ct_eq_compares_through_the_body() {
+        use subtle::ConstantTimeEq;
+
+        let dual = DualPayload {
+            identifier: vec![0x04; 32],
+            value: Zeroizing::new(vec![0x05; 32]),
+            verifiers: vec![vec![0x06; 33]],
+        };
+        let same = dual.clone();
+        assert!(
+            bool::from(dual.ct_eq(&same)),
+            "two equal duals ct-compare unequal"
+        );
+        let mut other = dual.clone();
+        other.value = Zeroizing::new(vec![0x09; 32]);
+        assert!(
+            !bool::from(dual.ct_eq(&other)),
+            "two unequal duals ct-compare equal"
         );
     }
 }
