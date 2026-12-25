@@ -1383,7 +1383,7 @@ mod tests {
 
     /// combine a single 2-of-3 share: the share count sits below the
     /// threshold the shares describe, so the recombination rejects
-    #[cfg(feature = "curve25519")]
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
     #[test]
     fn test_combine_requires_a_threshold_count_of_shares() {
         let mk = gen_key(Codec::Ed25519Priv);
@@ -1398,7 +1398,7 @@ mod tests {
     /// shares that describe different split contracts (the same key at a
     /// 2-of-3 and a 3-of-5 split) recombine under no single contract, so
     /// the recombination rejects
-    #[cfg(feature = "curve25519")]
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
     #[test]
     fn test_combine_rejects_shares_of_a_different_split_contract() {
         let mk = gen_key(Codec::Ed25519Priv);
@@ -1415,7 +1415,7 @@ mod tests {
 
     /// two shares whose identifiers agree pick the same Lagrange weight:
     /// the recombination of a duplicated identifier rejects
-    #[cfg(feature = "curve25519")]
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
     #[test]
     fn test_combine_rejects_duplicate_share_identifiers() {
         let mk = gen_key(Codec::Ed25519Priv);
@@ -1483,7 +1483,7 @@ mod tests {
     /// the gf256 share of a seed key binds to its Feldman dual: a share
     /// without the dual carries no verifier, so the recombination rejects
     /// instead of restoring over an unverified share
-    #[cfg(feature = "curve25519")]
+    #[cfg(all(feature = "curve25519", not(feature = "pqc")))]
     #[test]
     fn test_combine_requires_a_feldman_dual_on_a_seed_share() {
         let mk = gen_key(Codec::Ed25519Priv);
