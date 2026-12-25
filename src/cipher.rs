@@ -2,15 +2,30 @@
 use crate::{AttrId, Error, Multikey, error::CipherError, mk::Attributes};
 use multi_codec::Codec;
 use rand_core::CryptoRng;
+use std::fmt;
 use zeroize::Zeroizing;
 
 /// Builder for creating a Multikey intended for encryption/decryption of other
 /// Multikeys
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Builder {
     codec: Codec,
     key_length: Option<Zeroizing<Vec<u8>>>,
     nonce: Option<Zeroizing<Vec<u8>>>,
+}
+
+impl fmt::Debug for Builder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let nonce = match &self.nonce {
+            Some(v) => format!("[REDACTED {} bytes]", v.len()),
+            None => String::from("None"),
+        };
+        f.debug_struct("Builder")
+            .field("codec", &self.codec)
+            .field("key_length", &self.key_length.as_ref().map(|v| v.len()))
+            .field("nonce", &nonce)
+            .finish()
+    }
 }
 
 impl Builder {

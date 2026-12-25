@@ -77,13 +77,10 @@ impl ser::Serialize for Multikey {
             ss.end()
         } else {
             // the encoding carries secret key bytes, so wipe it when done
-            // the encoding carries secret key bytes, so wipe it when done
             #[cfg(feature = "vbare")]
-            let v: Zeroizing<Vec<u8>> = Zeroizing::new(
-                super::wire::to_wire(self).map_err(|e| ser::Error::custom(e.to_string()))?,
-            );
+            let v = super::wire::to_wire(self).map_err(|e| ser::Error::custom(e.to_string()))?;
             #[cfg(not(feature = "vbare"))]
-            let v: Zeroizing<Vec<u8>> = Zeroizing::new(super::wire::to_wire(self));
+            let v = super::wire::to_wire(self);
             serializer.serialize_bytes(v.as_slice())
         }
     }

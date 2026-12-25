@@ -56,6 +56,7 @@ use ::vbare::{Bytes, DecodeError, Wire};
 use anyhow::anyhow;
 use multi_codec::Codec;
 use multi_util::serde::vbare::VbareValue;
+use zeroize::Zeroizing;
 
 #[cfg(feature = "threshold")]
 use crate::keysplit::{DualPayload, Scheme, SharePayload};
@@ -562,9 +563,63 @@ fn rejection(message: &str) -> WireError {
 
 /// The sealed bytes of a [`Multikey`], exactly as the binary serde form
 /// writes them
+///
+/// The encoding carries the secret key bytes of the attributes, so the
+/// returned buffer wipes itself when the caller is done with it (MK-07).
 #[cfg(feature = "serde")]
-pub(crate) fn to_wire(value: &Multikey) -> Result<Vec<u8>, WireError> {
-    VbareValue::seal(value)
+pub(crate) fn to_wire(value: &Multikey) -> Result<Zeroizing<Vec<u8>>, WireError> {
+    seal_multikey(value)
+}
+
+/// The sealed bytes of a [`Multikey`], exactly as the binary serde form
+/// writes them
+///
+/// The sealed encoding carries the secret key bytes of the attributes, so
+/// the returned buffer wipes itself when the caller is done with it (MK-07,
+/// MK-16). This is the standalone form of [`VbareValue::seal`] the sealed
+/// multikey the crate hands out goes through.
+///
+/// # Errors
+///
+/// Returns the errors of [`VbareValue::seal`] for [`Multikey`]: none, the
+/// encoding of every field of the schema cannot fail at the newest schema
+/// version.
+pub fn seal_multikey(value: &Multikey) -> Result<Zeroizing<Vec<u8>>, WireError> {
+    VbareValue::seal(value).map(Zeroizing::new)
+}
+
+/// The sealed bytes of the payload of a key-split share, exactly as the
+/// binary serde form writes them
+///
+/// The sealed encoding carries the share value bytes, so the returned buffer
+/// wipes itself when the caller is done with it (MK-07, MK-16). This is the
+/// standalone form of [`VbareValue::seal`] for [`SharePayload`].
+///
+/// # Errors
+///
+/// Returns the errors of [`VbareValue::seal`] for [`SharePayload`]: none,
+/// the encoding of every field of the schema cannot fail at the newest
+/// schema version.
+#[cfg(feature = "threshold")]
+pub fn seal_share_payload(value: &SharePayload) -> Result<Zeroizing<Vec<u8>>, WireError> {
+    VbareValue::seal(value).map(Zeroizing::new)
+}
+
+/// The sealed bytes of the Feldman dual of a seed-based key-split share,
+/// exactly as the binary serde form writes them
+///
+/// The sealed encoding carries the scalar share value bytes, so the returned
+/// buffer wipes itself when the caller is done with it (MK-07, MK-16). This
+/// is the standalone form of [`VbareValue::seal`] for [`DualPayload`].
+///
+/// # Errors
+///
+/// Returns the errors of [`VbareValue::seal`] for [`DualPayload`]: none, the
+/// encoding of every field of the schema cannot fail at the newest schema
+/// version.
+#[cfg(feature = "threshold")]
+pub fn seal_dual_payload(value: &DualPayload) -> Result<Zeroizing<Vec<u8>>, WireError> {
+    VbareValue::seal(value).map(Zeroizing::new)
 }
 
 /// The [`Multikey`] of one sealed message, exactly as the binary serde form

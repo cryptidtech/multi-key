@@ -28,6 +28,8 @@ use multi_codec::Codec;
 use multi_trait::{EncodeIntoBuffer, TryDecodeFrom};
 use multi_util::{CodecInfo, Varbytes, Varuint};
 use rand_core::CryptoRng;
+use std::fmt;
+use subtle::{Choice, ConstantTimeEq};
 use vsss_rs::Gf256;
 use zeroize::Zeroizing;
 
@@ -118,7 +120,7 @@ pub(crate) fn scheme_from_body(bytes: &[u8]) -> Result<Scheme, Error> {
 /// schema: the standalone sealed form is `DualPayload`'s `VbareValue` impl
 /// (the `vbare` feature), and with the `multiformats` form the standalone
 /// wrap is [`dual_payload_multiformats`].
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct DualPayload {
     /// the share identifier of the Feldman share, as the big-endian scalar
     /// representation bytes
@@ -130,8 +132,24 @@ pub struct DualPayload {
     pub verifiers: Vec<Vec<u8>>,
 }
 
+impl fmt::Debug for DualPayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DualPayload")
+            .field(
+                "identifier",
+                &format_args!("[REDACTED {} bytes]", self.identifier.len()),
+            )
+            .field(
+                "value",
+                &format_args!("[REDACTED {} bytes]", self.value.len()),
+            )
+            .field("verifiers", &self.verifiers.len())
+            .finish()
+    }
+}
+
 /// The payload stored in a `Codec::KeySplitShare` Multikey's key data.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone)]
 pub struct SharePayload {
     /// the original (split) key's codec, as its multicodec code
     pub codec: u64,
@@ -151,6 +169,46 @@ pub struct SharePayload {
     /// the Feldman dual of an Ed25519/X25519 seed share, present only when
     /// the scheme is gf256 and the split key is one of those two codecs
     pub dual: Option<DualPayload>,
+}
+
+impl fmt::Debug for SharePayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SharePayload")
+            .field("codec", &self.codec)
+            .field("threshold", &self.threshold)
+            .field("limit", &self.limit)
+            .field("scheme", &self.scheme)
+            .field(
+                "identifier",
+                &format_args!("[REDACTED {} bytes]", self.identifier.len()),
+            )
+            .field(
+                "value",
+                &format_args!("[REDACTED {} bytes]", self.value.len()),
+            )
+            .field(
+                "verifiers",
+                &self.verifiers.as_ref().map(|v| v.len()),
+            )
+            .field("dual", &self.dual)
+            .finish()
+    }
+}
+
+impl ConstantTimeEq for SharePayload {
+    /// Compares two share payloads through their sealed bodies, in
+    /// constant time (MK-07).
+    ///
+    /// The derived [`PartialEq`] short-circuits on the first differing
+    /// byte, which leaks timing information when the share value is
+    /// compared in a security-sensitive context. The body carries the
+    /// same bytes both wire forms of the crate seal, so comparing the
+    /// bodies is comparing the payloads.
+    fn ct_eq(&self, other: &Self) -> Choice {
+        let a = Zeroizing::new(share_payload_body(self));
+        let b = Zeroizing::new(share_payload_body(other));
+        a.ct_eq(&b)
+    }
 }
 
 /// The dual payload body: the length-prefixed identifier and value bytes and

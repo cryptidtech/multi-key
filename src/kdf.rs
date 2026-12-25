@@ -3,6 +3,7 @@ use crate::{AttrId, Error, Multikey, error::KdfError, mk::Attributes};
 use multi_codec::Codec;
 use multi_util::Varuint;
 use rand_core::CryptoRng;
+use std::fmt;
 use zeroize::Zeroizing;
 
 /// KDF salt length in bytes, shared by the bcrypt view and the cipher views
@@ -17,11 +18,29 @@ pub(crate) const SALT_LENGTH: usize = 32;
 pub(crate) const KDF_ROUNDS_FLOOR: usize = 16;
 
 /// Multikey builder constructs kdf multikeys.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Builder {
     codec: Codec,
     salt: Option<Zeroizing<Vec<u8>>>,
     rounds: Option<Zeroizing<Vec<u8>>>,
+}
+
+impl fmt::Debug for Builder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let salt = match &self.salt {
+            Some(v) => format!("[REDACTED {} bytes]", v.len()),
+            None => String::from("None"),
+        };
+        let rounds = match &self.rounds {
+            Some(v) => format!("[REDACTED {} bytes]", v.len()),
+            None => String::from("None"),
+        };
+        f.debug_struct("Builder")
+            .field("codec", &self.codec)
+            .field("salt", &salt)
+            .field("rounds", &rounds)
+            .finish()
+    }
 }
 
 impl Builder {

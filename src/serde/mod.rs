@@ -46,6 +46,15 @@ pub mod multiformats;
 #[cfg(feature = "vbare")]
 pub mod vbare;
 
+/// The seal helpers of the sealed VBARE form: the sealed multikey body
+/// carries the secret key bytes, so the buffers they return wipe themselves
+/// when the caller is done with them (MK-07, MK-16).
+#[cfg(feature = "vbare")]
+pub use self::vbare::seal_multikey;
+
+#[cfg(all(feature = "vbare", feature = "threshold"))]
+pub use self::vbare::{seal_dual_payload, seal_share_payload};
+
 #[cfg(all(feature = "serde", feature = "multiformats", not(feature = "vbare")))]
 use self::multiformats as wire;
 

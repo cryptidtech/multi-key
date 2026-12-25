@@ -425,6 +425,7 @@ fn test_scheme_seal_open() {
 #[test]
 fn test_share_payload_seal_open() {
     use multi_key::keysplit::{Scheme, SharePayload};
+    use subtle::ConstantTimeEq;
     use zeroize::Zeroizing;
 
     let share = SharePayload {
@@ -461,9 +462,9 @@ fn test_share_payload_seal_open() {
         "the sealed share payload is the header and the body in the schema order"
     );
     assert_eq!(share.seal().unwrap(), sealed, "the seal is deterministic");
-    assert_eq!(
-        SharePayload::open(&sealed).unwrap(),
-        share,
+    let opened = SharePayload::open(&sealed).unwrap();
+    assert!(
+        bool::from(opened.ct_eq(&share)),
         "the sealed share reads back"
     );
     assert_eq!(
