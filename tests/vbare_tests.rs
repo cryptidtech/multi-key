@@ -479,6 +479,7 @@ fn test_share_payload_seal_open() {
 #[test]
 fn test_dual_payload_seal_open() {
     use multi_key::keysplit::DualPayload;
+    use subtle::ConstantTimeEq;
     use zeroize::Zeroizing;
 
     let dual = DualPayload {
@@ -503,7 +504,10 @@ fn test_dual_payload_seal_open() {
     );
 
     let opened = DualPayload::open(&sealed).unwrap();
-    assert_eq!(opened, dual, "the sealed dual reads back");
+    assert!(
+        bool::from(opened.ct_eq(&dual)),
+        "the sealed dual reads back"
+    );
 }
 
 /// the sealed framing of the standalone dual payload rejects the broken
