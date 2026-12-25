@@ -363,6 +363,7 @@ fn test_dual_payload_standards_both_forms() {
     use multi_key::keysplit::{
         DualPayload, dual_payload_from_multiformats, dual_payload_multiformats,
     };
+    use subtle::ConstantTimeEq;
     use zeroize::Zeroizing;
 
     let dual = DualPayload {
@@ -379,9 +380,9 @@ fn test_dual_payload_standards_both_forms() {
         "b780c1060702010202010300",
         "the multiformats wrap is the dual payload sigil varuint b780c106, the body size, and the body"
     );
-    assert_eq!(
-        dual_payload_from_multiformats(&multiformats).unwrap(),
-        dual,
+    let wrap = dual_payload_from_multiformats(&multiformats).unwrap();
+    assert!(
+        bool::from(wrap.ct_eq(&dual)),
         "the multiformats wrap reads back"
     );
 
@@ -392,9 +393,9 @@ fn test_dual_payload_standards_both_forms() {
         "010002010202010300",
         "the sealed dual is the header and the same body"
     );
-    assert_eq!(
-        dual_payload_from_multiformats(&sealed).unwrap(),
-        dual,
+    let opened2 = dual_payload_from_multiformats(&sealed).unwrap();
+    assert!(
+        bool::from(opened2.ct_eq(&dual)),
         "the multiformats reader opens the sealed message"
     );
     assert_eq!(
@@ -429,6 +430,7 @@ fn test_dual_payload_standards_both_forms() {
 #[test]
 fn test_share_dual_attribute_both_forms() {
     use multi_key::keysplit::{DualPayload, set_share_dual, share_dual};
+    use subtle::ConstantTimeEq;
     use zeroize::Zeroizing;
 
     let mut share = split_key();
@@ -438,9 +440,9 @@ fn test_share_dual_attribute_both_forms() {
         verifiers: Vec::new(),
     };
     set_share_dual(&mut share, &dual);
-    assert_eq!(
-        share_dual(&share).unwrap().as_ref(),
-        Some(&dual),
+    let got = share_dual(&share).unwrap().unwrap();
+    assert!(
+        bool::from(got.ct_eq(&dual)),
         "the attribute reads back from the key"
     );
 
@@ -463,9 +465,9 @@ fn test_share_dual_attribute_both_forms() {
         ])),
         "the multiformats wrapper opens to the body"
     );
-    assert_eq!(
-        share_dual(&decoded).unwrap().as_ref(),
-        Some(&dual),
+    let got = share_dual(&decoded).unwrap().unwrap();
+    assert!(
+        bool::from(got.ct_eq(&dual)),
         "the decoded key reads back the dual payload"
     );
 
