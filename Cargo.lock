@@ -1208,6 +1208,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hqc-kem"
+version = "0.1.0-rc.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "567c018731a79927e95c4dd5ff3e0e51b495c12c809d36c6e45d14cfab52ff9d"
+dependencies = [
+ "ctutils",
+ "pkcs8",
+ "rand",
+ "sha3",
+ "shake",
+ "subtle",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1488,6 +1504,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hex",
  "hkdf",
+ "hqc-kem",
  "k256",
  "lamport_signature_plus",
  "ml-dsa",

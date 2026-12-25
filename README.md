@@ -15,7 +15,7 @@ This implementation of the multikey specification supports an extensive set of p
   and BLS12-381 G1/G2.
 - **Post-quantum signing** — FN-DSA, ML-DSA, MAYO, and SLH-DSA (all parameter sets).
 - **Key encapsulation / key agreement** — X25519, ML-KEM, sntrup, Classic McEliece
-  (deprecated; behind the `deprecated` feature), FrodoKEM, and the BLS12-381
+  (deprecated; behind the `deprecated` feature), FrodoKEM, HQC, and the BLS12-381
   TimeCrypt pairing-based KEM.
 - **Hybrid signing** — combinations of Ed25519 or BLS12-381 G1 with a PQ signing scheme.
 - **Hybrid KEMs** — combinations of X25519 with a PQ KEM.
@@ -100,6 +100,7 @@ The McEliece views compile only with the `deprecated` cargo feature and are excl
 | sntrup | `Sntrup761Pub`/`Priv`, `Sntrup857Pub`/`Priv`, `Sntrup953Pub`/`Priv`, `Sntrup1013Pub`/`Priv`, `Sntrup1277Pub`/`Priv` | 761, 857, 953, 1013, 1277 |
 | Deprecated Classic McEliece | `Mceliece348864Pub` / `Mceliece348864Priv` | 348864; behind the `deprecated` feature |
 | FrodoKEM | `FrodoKem640AesPub`/`Priv`, `FrodoKem976AesPub`/`Priv`, `FrodoKem1344AesPub`/`Priv`, `FrodoKem640ShakePub`/`Priv`, `FrodoKem976ShakePub`/`Priv`, `FrodoKem1344ShakePub`/`Priv` | 640/976/1344 × AES/SHAKE |
+| HQC | `Hqc128Pub`/`Priv`, `Hqc192Pub`/`Priv`, `Hqc256Pub`/`Priv` | 128, 192, 256; FIPS 207 (draft) via `hqc-kem` pinned to `=0.1.0-rc.3`; the private key is the full decapsulation key in the reference FIPS 207 initial-public-draft encoding, which may need migration at the final standard |
 | BLS12-381 TimeCrypt | (uses the G1/G2 codecs above) | Pairing-based KEM built into the BLS views |
 
 ### Hybrid Signing (Classical + Post-Quantum)
@@ -295,7 +296,7 @@ The import direction (`Builder::new_from_ssh_public_key` and `Builder::new_from_
 
 ### Key types that do not support SSH conversion
 
-All KEM-only and hybrid key types explicitly reject SSH conversion and return `UnsupportedAlgorithm`. These include X25519, ML-KEM, all sntrup sizes, Classic McEliece (deprecated), all FrodoKEM variants, the BLS12-381 TimeCrypt KEM, and all hybrid signing and hybrid KEM schemes.
+All KEM-only and hybrid key types explicitly reject SSH conversion and return `UnsupportedAlgorithm`. These include X25519, ML-KEM, all sntrup sizes, Classic McEliece (deprecated), all FrodoKEM variants, all HQC levels, the BLS12-381 TimeCrypt KEM, and all hybrid signing and hybrid KEM schemes.
 
 ## Threshold Operations
 
@@ -314,7 +315,7 @@ The DKG share codecs (`Ed25519Thresh*`, `P256Thresh*`, `P384Thresh*`, `Secp256K1
 - **Feldman VSS** — secp256k1, P-256/P-384/P-521, BLS12-381 G1/G2 (verifiable, with
   commitments).
 - **gf256 byte-sharing** — RSA and all PQ families (ML-DSA, ML-KEM, SLH-DSA, FN-DSA, MAYO,
-  sntrup, FrodoKEM, Classic McEliece (deprecated)) and all hybrids.
+  sntrup, FrodoKEM, HQC, Classic McEliece (deprecated)) and all hybrids.
 - **Dual mode** — Ed25519 and X25519: a gf256 share of the 32-byte seed (exact restore)
   plus a Feldman scalar share (threshold-signing-ready).
 
@@ -507,6 +508,7 @@ Each algorithm and curve is its own feature, so you compile in only the key type
 | `deprecated` | no | Classic McEliece (see Deprecations) |
 | `fn-dsa` | yes | FN-DSA (Falcon) |
 | `frodokem` | yes | FrodoKEM |
+| `hqc` | yes | HQC (FIPS 207 draft) |
 | `lamport` | yes | Lamport and merkle-tree Lamport one-time signatures |
 | `legacy_chacha20_fallback` | no | Bare-ChaCha20 fallback for keys encrypted before AEAD was added |
 | `mayo` | yes | MAYO |

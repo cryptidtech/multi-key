@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
     feature = "curve25519",
     feature = "deprecated",
     feature = "frodokem",
+    feature = "hqc",
     feature = "ml-kem",
     feature = "p256",
     feature = "p384",
@@ -205,6 +206,7 @@ pub(crate) fn encode_sealed(aead_codec: Codec, nonce: &[u8], ct_tag: &[u8]) -> V
 #[cfg(any(
     feature = "deprecated",
     feature = "frodokem",
+    feature = "hqc",
     feature = "ml-kem",
     feature = "rsa",
     feature = "sntrup"
@@ -305,6 +307,7 @@ mod tests {
         feature = "curve25519",
         feature = "deprecated",
         feature = "frodokem",
+        feature = "hqc",
         feature = "ml-kem",
         feature = "p256",
         feature = "p384",

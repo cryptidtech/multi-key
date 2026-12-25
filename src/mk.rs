@@ -9,6 +9,8 @@ use crate::views::bls12381;
 use crate::views::fn_dsa;
 #[cfg(feature = "frodokem")]
 use crate::views::frodokem;
+#[cfg(feature = "hqc")]
+use crate::views::hqc;
 #[cfg(feature = "lamport")]
 use crate::views::lamport;
 #[cfg(feature = "lamport")]
@@ -246,6 +248,9 @@ pub const SLH_DSA_KEY_CODECS: [Codec; 12] = [
 
 /// the list of ML-KEM key codecs supported for key generation
 pub const ML_KEM_KEY_CODECS: [Codec; 2] = [Codec::Mlkem768Priv, Codec::Mlkem1024Priv];
+
+/// the list of HQC (FIPS 207 draft) key codecs supported for key generation
+pub const HQC_KEY_CODECS: [Codec; 3] = [Codec::Hqc128Priv, Codec::Hqc192Priv, Codec::Hqc256Priv];
 
 /// the list of sntrup key codecs supported for key generation (all sizes)
 pub const SNTRUP_KEY_CODECS: [Codec; 5] = [
@@ -1021,6 +1026,11 @@ impl Builder {
                 | Codec::FrodoKem1344ShakePriv,
                 _,
             ) => frodokem::generate_private_key(codec)?.to_vec(),
+            #[cfg(feature = "hqc")]
+            (Codec::Hqc128Priv | Codec::Hqc192Priv | Codec::Hqc256Priv, rng) => {
+                // the full decapsulation key, which embeds the public key
+                hqc::generate_private_key(codec, rng)?.to_vec()
+            }
             #[cfg(feature = "curve25519")]
             (Codec::X25519Priv, rng) => {
                 let mut secret = [0u8; 32];
