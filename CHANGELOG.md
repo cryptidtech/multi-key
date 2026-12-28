@@ -7,7 +7,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
-The next release is 6.1.0: it adds HQC and carries the 6.0.1 no-`chacha20` build fix.
+The next release is 6.1.0: it adds HQC.
 
 ### Added
 
@@ -17,9 +17,8 @@ The next release is 6.1.0: it adds HQC and carries the 6.0.1 no-`chacha20` build
 ### Tests
 
 - `views::hqc` pins the first known-answer vector of the reference implementation at every level (`tests/data/hqc{128,192,256}_kat0.txt`, count 0 of `hqc-1.rsp`, `hqc-3.rsp`, and `hqc-5.rsp`): the public key recovered from the KAT private key and the shared secret decapsulated from the KAT ciphertext match the vector. Round-trip tests cover key generation, key sizes, seeded determinism, public-key derivation, fingerprints, seal/open with every allowed AEAD, AAD binding, wrong-key and wrong-half rejection, and malformed inputs at every level; `keysplit` round trips every HQC level.
-- The no-`chacha20` refusal test also covers reading a `FullConfidential`
-  share, and a new test pins the `Full` mode stamp and read round trip
-  without `chacha20`.
+
+## [6.0.1] - 2026-12-27
 
 ### Fixed
 
@@ -39,6 +38,12 @@ The next release is 6.1.0: it adds HQC and carries the 6.0.1 no-`chacha20` build
 - `payload::codec_body` compiles only in the builds that call it (`bcrypt`,
   `chacha20`, or tests), so the no-`chacha20` build passes clippy
   `-D warnings`.
+
+### Tests
+
+- The no-`chacha20` refusal test also covers reading a `FullConfidential`
+  share, and a new test pins the `Full` mode stamp and read round trip
+  without `chacha20`.
 
 ## [6.0.0] - 2026-12-25
 
