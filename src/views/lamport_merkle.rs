@@ -752,7 +752,10 @@ impl<'a> SignView for View<'a> {
 
     /// Sign at the next leaf, returning the Multisig AND the advanced Multikey.
     /// The caller MUST persist the advanced key so the consumed leaf index is
-    /// never reused.
+    /// never reused. An encrypted key refuses: the advanced state derives from
+    /// the secret material in the clear and cannot carry the stamp. Shares
+    /// advance too, so the encrypted check reads the attribute directly and
+    /// the share state rides `key_bytes`.
     fn sign_advance(
         &self,
         msg: &[u8],
@@ -760,6 +763,9 @@ impl<'a> SignView for View<'a> {
         _scheme: Option<u8>,
     ) -> Result<(ms::Multisig, Multikey), Error> {
         let codec = self.mk.codec;
+        if dispatch_attr_view(self.mk)?.is_encrypted() {
+            return Err(AttributesError::EncryptedKey.into());
+        }
         let key_bytes = {
             let kd = dispatch_data_view(self.mk)?;
             kd.key_bytes()?
@@ -968,13 +974,17 @@ impl<'a> ThresholdView for View<'a> {
 
 impl<'a> MerkleStateView for View<'a> {
     fn depth(&self) -> Result<u8, Error> {
-        let key_bytes = {
-            let kd = dispatch_data_view(self.mk)?;
-            kd.key_bytes()?
-        };
         let depth = if self.is_secret_key() {
-            state_depth(key_bytes.as_slice())?
+            let secret = {
+                let kd = dispatch_data_view(self.mk)?;
+                kd.secret_bytes()?
+            };
+            state_depth(secret.as_slice())?
         } else {
+            let key_bytes = {
+                let kd = dispatch_data_view(self.mk)?;
+                kd.key_bytes()?
+            };
             // MtVerifyingKey wire: [depth, root]
             wire_depth_at(key_bytes.as_slice(), 0)?
         };

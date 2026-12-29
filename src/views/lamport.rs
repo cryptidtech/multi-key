@@ -730,7 +730,11 @@ impl<'a> SignView for View<'a> {
     /// Sign `msg` with the one-time key, returning the Multisig AND the
     /// advanced (spent) Multikey. The caller MUST persist the advanced key so
     /// the one-time key is never reused. A persisted spent key — full key or
-    /// share — rejects further advances with a structured error.
+    /// share — rejects further advances with a structured error. An encrypted
+    /// key refuses: the advanced key derives from the secret material in the
+    /// clear and cannot carry the stamp. Shares advance too, so the encrypted
+    /// check reads the attribute directly and the share state rides
+    /// `key_bytes`.
     fn sign_advance(
         &self,
         msg: &[u8],
@@ -738,6 +742,9 @@ impl<'a> SignView for View<'a> {
         _scheme: Option<u8>,
     ) -> Result<(ms::Multisig, Multikey), Error> {
         let codec = self.mk.codec;
+        if dispatch_attr_view(self.mk)?.is_encrypted() {
+            return Err(AttributesError::EncryptedKey.into());
+        }
         let key_bytes = {
             let kd = dispatch_data_view(self.mk)?;
             kd.key_bytes()?

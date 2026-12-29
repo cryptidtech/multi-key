@@ -169,3 +169,66 @@ fn test_encrypted_frodokem_secret_bytes_refused() {
 fn test_encrypted_hybrid_secret_bytes_refused() {
     assert_encrypted_key_refused(Codec::X25519Frodokem640AesPriv);
 }
+
+/// an encrypted Lamport key refuses sign_advance: the advanced key derives
+/// from the secret material in the clear and cannot carry the stamp, so the
+/// input refuses instead of advancing the ciphertext
+#[cfg(feature = "lamport")]
+#[test]
+fn test_encrypted_lamport_sign_advance_refused() {
+    let mut encrypted = random_key(Codec::LamportBlake2B512Priv);
+    stamp_encrypted(&mut encrypted);
+
+    let sv = ViewBuilder::new(&encrypted).sign().build().unwrap();
+    let err = sv
+        .sign_advance(b"an encrypted lamport message", false, None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("Key is encrypted"),
+        "sign_advance did not refuse the encrypted key: {err}"
+    );
+}
+
+/// an encrypted merkle-Lamport key refuses sign_advance
+#[cfg(all(feature = "lamport", not(feature = "pqc")))]
+#[test]
+fn test_encrypted_merkle_sign_advance_refused() {
+    let mut rng = rand::rng();
+    let mut encrypted =
+        Builder::new_from_random_bytes_with_depth(Codec::LamportMerkleSha2256Priv, 1, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+    stamp_encrypted(&mut encrypted);
+
+    let sv = ViewBuilder::new(&encrypted).sign().build().unwrap();
+    let err = sv
+        .sign_advance(b"an encrypted merkle message", false, None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("Key is encrypted"),
+        "sign_advance did not refuse the encrypted key: {err}"
+    );
+}
+
+/// an encrypted merkle-Lamport key refuses the depth read of its private state
+#[cfg(all(feature = "lamport", not(feature = "pqc")))]
+#[test]
+fn test_encrypted_merkle_depth_refused() {
+    let mut rng = rand::rng();
+    let mut encrypted =
+        Builder::new_from_random_bytes_with_depth(Codec::LamportMerkleSha2256Priv, 1, &mut rng)
+            .unwrap()
+            .try_build()
+            .unwrap();
+    stamp_encrypted(&mut encrypted);
+
+    let mv = ViewBuilder::new(&encrypted).merkle_state().build().unwrap();
+    let err = mv.depth().unwrap_err().to_string();
+    assert!(
+        err.contains("Key is encrypted"),
+        "depth did not refuse the encrypted key: {err}"
+    );
+}

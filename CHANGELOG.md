@@ -44,6 +44,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   of reporting `false`, and the `DataView::secret_bytes` of every secret
   view returns `AttributesError::EncryptedKey` before it hands out key
   bytes. Every key extraction rides `secret_bytes`, so `to_public_key`, the
+  Lamport and merkle-Lamport `sign_advance`s, the merkle `depth` read, the
   share and merkle state reads, and the hybrid `open`s refuse an encrypted
   key too. The views that already decoded the stamp (ChaCha20, Ed25519,
   RSA, secp256k1, BLS12-381, FN-DSA, and the NIST-P curves) keep their
@@ -54,7 +55,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `views::hqc` pins the first known-answer vector of the reference implementation at every level (`tests/data/hqc{128,192,256}_kat0.txt`, count 0 of `hqc-1.rsp`, `hqc-3.rsp`, and `hqc-5.rsp`): the public key recovered from the KAT private key and the shared secret decapsulated from the KAT ciphertext match the vector. Round-trip tests cover key generation, key sizes, seeded determinism, public-key derivation, fingerprints, seal/open with every allowed AEAD, AAD binding, wrong-key and wrong-half rejection, and malformed inputs at every level; `keysplit` round trips every HQC level.
 - `attrid_postcard_tests` pins the postcard round trip of an `AttrId` and of the `(AttrId, Vec<u8>)` attribute entry shape.
 - `serde_multiformats_readable` pins the `AttrId` round trip through a strict one-`u8` deserializer that refuses `deserialize_any` (the postcard shape), through a `u64`-widened code, through CBOR, and through JSON, for every valid code, and the rejection of a code that does not fit in a `u8`.
-- `encrypted_key_tests` pins the `KeyIsEncrypted` refusal for one codec per family: ML-DSA, ML-KEM, Lamport, XMSS, FrodoKEM, and the X25519–FrodoKEM hybrid. The attribute view reports the stamp, the secret bytes and `to_public_key` refuse with `AttributesError::EncryptedKey`, and the plaintext key next to it keeps its secret bytes.
+- `encrypted_key_tests` pins the `KeyIsEncrypted` refusal for one codec per family: ML-DSA, ML-KEM, Lamport, XMSS, FrodoKEM, and the X25519–FrodoKEM hybrid, plus the Lamport and merkle-Lamport `sign_advance`s and the merkle `depth` read. The attribute view reports the stamp, the secret bytes and `to_public_key` refuse with `AttributesError::EncryptedKey`, and the plaintext key next to it keeps its secret bytes.
 
 ## [6.0.1] - 2026-12-27
 
