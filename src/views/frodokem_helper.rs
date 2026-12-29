@@ -48,6 +48,7 @@ pub fn public_from_private(alg: Algorithm, secret_key_bytes: &[u8]) -> Result<Ve
         .map_err(|e| e.to_string())?;
     Ok(alg
         .encryption_key_from_decryption_key(&dk)
+        .map_err(|e| e.to_string())?
         .as_ref()
         .to_vec())
 }
