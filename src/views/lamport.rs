@@ -21,6 +21,8 @@ use lamport_signature_plus::{
 use multi_codec::Codec;
 use multi_hash::{Multihash, mh};
 use multi_sig::{ViewBuilder, ms};
+use multi_trait::TryDecodeFrom;
+use multi_util::Varuint;
 use rand_core::CryptoRng;
 use sha2::{Sha256, Sha384, Sha512};
 use sha3::{Sha3_256, Sha3_384, Sha3_512};
@@ -625,6 +627,11 @@ impl<'a> TryFrom<&'a Multikey> for View<'a> {
 
 impl<'a> AttrView for View<'a> {
     fn is_encrypted(&self) -> bool {
+        if let Some(v) = self.mk.attributes.get(&AttrId::KeyIsEncrypted)
+            && let Ok((b, _)) = Varuint::<bool>::try_decode_from(v.as_slice())
+        {
+            return b.to_inner();
+        }
         false
     }
     fn is_secret_key(&self) -> bool {
@@ -650,6 +657,9 @@ impl<'a> DataView for View<'a> {
     fn secret_bytes(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         if !self.is_secret_key() {
             return Err(AttributesError::NotSecretKey(self.mk.codec).into());
+        }
+        if self.is_encrypted() {
+            return Err(AttributesError::EncryptedKey.into());
         }
         self.key_bytes()
     }
@@ -720,7 +730,11 @@ impl<'a> SignView for View<'a> {
     /// Sign `msg` with the one-time key, returning the Multisig AND the
     /// advanced (spent) Multikey. The caller MUST persist the advanced key so
     /// the one-time key is never reused. A persisted spent key — full key or
-    /// share — rejects further advances with a structured error.
+    /// share — rejects further advances with a structured error. An encrypted
+    /// key refuses: the advanced key derives from the secret material in the
+    /// clear and cannot carry the stamp. Shares advance too, so the encrypted
+    /// check reads the attribute directly and the share state rides
+    /// `key_bytes`.
     fn sign_advance(
         &self,
         msg: &[u8],
@@ -728,6 +742,9 @@ impl<'a> SignView for View<'a> {
         _scheme: Option<u8>,
     ) -> Result<(ms::Multisig, Multikey), Error> {
         let codec = self.mk.codec;
+        if dispatch_attr_view(self.mk)?.is_encrypted() {
+            return Err(AttributesError::EncryptedKey.into());
+        }
         let key_bytes = {
             let kd = dispatch_data_view(self.mk)?;
             kd.key_bytes()?

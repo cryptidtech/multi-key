@@ -5,18 +5,57 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-The next release is 6.1.0: it adds HQC.
+## [6.1.0] - 2026-12-28
 
 ### Added
 
 - HQC-128, HQC-192, and HQC-256 (FIPS 207 draft) sealing keys behind the new default `hqc` feature, backed by `hqc-kem`, pinned exactly to `=0.1.0-rc.3`. The codecs are the existing multi-codec rows `hqc128-pub` 0x124a, `hqc192-pub` 0x124b, `hqc256-pub` 0x124c, `hqc128-priv` 0x1357, `hqc192-priv` 0x1358, and `hqc256-priv` 0x1359. `Builder::new_from_random_bytes` generates the key from the caller's `rng`; the private key data is the full decapsulation key (2321, 4602, or 7333 bytes), which embeds the public key, so `to_public_key` recovers it without a separate seed. The private key bytes are the reference HQC secret-key encoding of the FIPS 207 initial public draft, which is why `hqc-kem` is pinned exactly: a later release could change the layout, and stored HQC private keys may need migration once FIPS 207 is final. The view API matches ML-KEM and FrodoKEM: `seal` encapsulates to a public key and AEAD-seals the plaintext with XChaCha20-Poly1305, ChaCha20-Poly1305, or AES-256-GCM under an HKDF key with the info label `hqc-seal`, and `open` decapsulates with the private key. HQC keys are post-quantum, so the `pqc` profile keeps them. SSH conversion returns `UnsupportedAlgorithm`.
 - `HQC_KEY_CODECS`, the HQC private-key codecs supported for key generation, re-exported at the crate root next to `ML_KEM_KEY_CODECS`.
 
+### Changed
+
+- `frodo-kem-rs` 0.9 to 0.11. The 0.11 API reports the public-key derivation
+  from a decryption key as a `Result` where the 0.9 API carried the key
+  straight through, and the FrodoKEM views map the new failure into the
+  crate's `Error`. The view API and the key formats do not change.
+- The CI installs its GitHub actions by commit SHA instead of tag:
+  `actions/checkout` (7.0.1) and `dtolnay/rust-toolchain` (the toolchain
+  commit that installs Rust 1.99.1) are pinned in every workflow job.
+
+### Fixed
+
+- An `AttrId` deserializes by the format of the deserializer instead of
+  always calling `deserialize_any`. The non-self-describing binary formats
+  such as postcard refuse `deserialize_any` (`WontImplement`), so an
+  `AttrId` failed to round-trip through postcard at all. The impl now asks
+  a human-readable deserializer for a `str` and a binary one for the `u8`
+  code, and the visitor accepts the code widened to `u64` (checked into a
+  `u8` with `u8::try_from`), which serde's value deserializers hand back.
+  An `AttrId` and the `(AttrId, Vec<u8>)` attribute entry shape round-trip
+  through postcard again.
+- A key stamped `KeyIsEncrypted` refuses its secret-serving paths. The
+  `AttrView::is_encrypted` of the 24 secret-capable views that still
+  hardcoded `false` — the BLS12-381 and Ed25519 signature hybrids (FN-DSA,
+  Mayo, ML-DSA), the X25519 KEM-composite hybrids (FrodoKEM, Classic
+  McEliece, ML-KEM, SNTRUP), the KEM views (ML-KEM, FrodoKEM, HQC, SNTRUP,
+  Classic McEliece), the hash-based and post-quantum signatures (Lamport,
+  merkle-Lamport, ML-DSA, SLH-DSA, XMSS, Mayo), and the classic signature
+  views (X25519, XEdDSA) — decodes the attribute (a `Varuint` bool) instead
+  of reporting `false`, and the `DataView::secret_bytes` of every secret
+  view returns `AttributesError::EncryptedKey` before it hands out key
+  bytes. Every key extraction rides `secret_bytes`, so `to_public_key`, the
+  Lamport and merkle-Lamport `sign_advance`s, the merkle `depth` read, the
+  share and merkle state reads, and the hybrid `open`s refuse an encrypted
+  key too. The views that already decoded the stamp (ChaCha20, Ed25519,
+  RSA, secp256k1, BLS12-381, FN-DSA, and the NIST-P curves) keep their
+  behavior.
+
 ### Tests
 
 - `views::hqc` pins the first known-answer vector of the reference implementation at every level (`tests/data/hqc{128,192,256}_kat0.txt`, count 0 of `hqc-1.rsp`, `hqc-3.rsp`, and `hqc-5.rsp`): the public key recovered from the KAT private key and the shared secret decapsulated from the KAT ciphertext match the vector. Round-trip tests cover key generation, key sizes, seeded determinism, public-key derivation, fingerprints, seal/open with every allowed AEAD, AAD binding, wrong-key and wrong-half rejection, and malformed inputs at every level; `keysplit` round trips every HQC level.
+- `attrid_postcard_tests` pins the postcard round trip of an `AttrId` and of the `(AttrId, Vec<u8>)` attribute entry shape.
+- `serde_multiformats_readable` pins the `AttrId` round trip through a strict one-`u8` deserializer that refuses `deserialize_any` (the postcard shape), through a `u64`-widened code, through CBOR, and through JSON, for every valid code, and the rejection of a code that does not fit in a `u8`.
+- `encrypted_key_tests` pins the `KeyIsEncrypted` refusal for one codec per family: ML-DSA, ML-KEM, Lamport, XMSS, FrodoKEM, and the X25519–FrodoKEM hybrid, plus the Lamport and merkle-Lamport `sign_advance`s and the merkle `depth` read. The attribute view reports the stamp, the secret bytes and `to_public_key` refuse with `AttributesError::EncryptedKey`, and the plaintext key next to it keeps its secret bytes.
 
 ## [6.0.1] - 2026-12-27
 
@@ -416,6 +455,12 @@ of the payload types. The lock file stays in the repository.
 ### Fixed
 
 - Merkle-tree Lamport keys generated with `Builder::new_from_random_bytes` now stamp the mandatory `depth` attribute (value 1). Previously such keys were generated with a depth-1 tree but carried no `depth` attribute, so every merkle operation on them (`to_public_key`, `sign_advance`, `merkle_state_view`) failed with `AttributesError::MissingThreshold`. Use `new_from_random_bytes_with_depth` for depths 2 or 3.
+
+## [1.2.1] - 2026-09-02
+
+### Changed
+
+- Removed the local `[patch.crates-io]` path overrides for `multi-codec` and `multi-sig` ("until published (remove at release)"): the published `multi-codec` 1.3.0 and `multi-sig` 1.3 replace the local copies, so the crate builds from the registry again. The `multi-sig` dependency requirement moves from `1.2` to `1.3`; `multi-codec` stays at `1.3`.
 
 ## [1.2.0] - 2026-09-01
 

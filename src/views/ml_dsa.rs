@@ -17,7 +17,8 @@ use ml_dsa::{
 use multi_codec::Codec;
 use multi_hash::{Multihash, mh};
 use multi_sig::{ViewBuilder, ms};
-use multi_util::CodecInfo;
+use multi_trait::TryDecodeFrom;
+use multi_util::{CodecInfo, Varuint};
 use ssh_encoding::{Decode, Decoder, Encode};
 use zeroize::Zeroizing;
 
@@ -56,6 +57,11 @@ impl<'a> TryFrom<&'a Multikey> for View<'a> {
 
 impl<'a> AttrView for View<'a> {
     fn is_encrypted(&self) -> bool {
+        if let Some(v) = self.mk.attributes.get(&AttrId::KeyIsEncrypted)
+            && let Ok((b, _)) = Varuint::<bool>::try_decode_from(v.as_slice())
+        {
+            return b.to_inner();
+        }
         false
     }
     fn is_secret_key(&self) -> bool {
@@ -81,6 +87,9 @@ impl<'a> DataView for View<'a> {
     fn secret_bytes(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         if !self.is_secret_key() {
             return Err(AttributesError::NotSecretKey(self.mk.codec).into());
+        }
+        if self.is_encrypted() {
+            return Err(AttributesError::EncryptedKey.into());
         }
         self.key_bytes()
     }

@@ -1482,7 +1482,7 @@ dependencies = [
 
 [[package]]
 name = "multi-key"
-version = "6.0.1"
+version = "6.1.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1552,9 +1552,9 @@ dependencies = [
 
 [[package]]
 name = "multi-sig"
-version = "5.0.0"
+version = "5.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a47d947ac87bd76ba4ef025c15fb772bd3d93ab79581409b7ce71175c40e8199"
+checksum = "0fdc763506505c53502ae81552e6413855d3b57510b3c173957a2166588212d4"
 dependencies = [
  "anyhow",
  "blake2",
