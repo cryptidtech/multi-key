@@ -21,6 +21,8 @@ use lamport_signature_plus::{
 use multi_codec::Codec;
 use multi_hash::{Multihash, mh};
 use multi_sig::{ViewBuilder, ms};
+use multi_trait::TryDecodeFrom;
+use multi_util::Varuint;
 use rand_core::CryptoRng;
 use sha2::{Sha256, Sha384, Sha512};
 use sha3::{Sha3_256, Sha3_384, Sha3_512};
@@ -625,6 +627,11 @@ impl<'a> TryFrom<&'a Multikey> for View<'a> {
 
 impl<'a> AttrView for View<'a> {
     fn is_encrypted(&self) -> bool {
+        if let Some(v) = self.mk.attributes.get(&AttrId::KeyIsEncrypted)
+            && let Ok((b, _)) = Varuint::<bool>::try_decode_from(v.as_slice())
+        {
+            return b.to_inner();
+        }
         false
     }
     fn is_secret_key(&self) -> bool {
@@ -650,6 +657,9 @@ impl<'a> DataView for View<'a> {
     fn secret_bytes(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         if !self.is_secret_key() {
             return Err(AttributesError::NotSecretKey(self.mk.codec).into());
+        }
+        if self.is_encrypted() {
+            return Err(AttributesError::EncryptedKey.into());
         }
         self.key_bytes()
     }

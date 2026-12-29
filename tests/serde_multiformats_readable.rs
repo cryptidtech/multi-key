@@ -558,9 +558,9 @@ fn test_attrid_serde_round_trip() {
     for id in ids {
         let strict = AttrId::deserialize(NonSelfDescribing(id.code()));
         assert!(strict.ok() == Some(id), "{id}");
-        let widened = AttrId::deserialize(IntoDeserializer::<Error>::into_deserializer(
-            u64::from(id.code()),
-        ));
+        let widened = AttrId::deserialize(IntoDeserializer::<Error>::into_deserializer(u64::from(
+            id.code(),
+        )));
         assert!(widened.ok() == Some(id), "{id}");
         let mut cbor = Vec::new();
         ciborium::into_writer(&id, &mut cbor).unwrap();
