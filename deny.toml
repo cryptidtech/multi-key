@@ -14,6 +14,23 @@ version = 2
 yanked = "deny"
 ignore = []
 
+[licenses]
+version = 2
+# The family is MIT/Apache-2.0; the transitive set stays permissive. The
+# BSD-2-Clause entry covers the transitive `zerocopy` crates.
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+  "CDLA-Permissive-2.0",
+]
+
 [bans]
 # Duplicated transitive versions are tolerated for now (dev-dependency
 # chains such as criterion and proptest pull overlapping releases) so a
