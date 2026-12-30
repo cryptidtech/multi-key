@@ -907,7 +907,9 @@ impl<'a> ThresholdView for View<'a> {
     /// data is a GF(256) share of the whole tree state that can sign
     /// independently to a signature share.
     fn split(&self, threshold: usize, limit: usize) -> Result<Vec<Multikey>, Error> {
-        self.split_key(threshold, limit, &mut rand::rng())
+        let mut rng = crate::rng::seed_os_csrng()
+            .map_err(|m| ConversionsError::SecretKeyFailure(format!("share mint: {m}")))?;
+        self.split_key(threshold, limit, &mut rng)
     }
 
     /// Split with the caller's generator: every random choice of the share

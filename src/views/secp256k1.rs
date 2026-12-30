@@ -449,7 +449,8 @@ impl<'a> SealView for View<'a> {
         let recipient = k256::PublicKey::from_sec1_bytes(&pub_bytes)
             .map_err(|e| SealError::EncapsulationFailed(e.to_string()))?;
 
-        let eph = k256::ecdh::EphemeralSecret::generate_from_rng(&mut rand::rng());
+        let mut rng = crate::rng::seed_os_csrng().map_err(SealError::RngFailure)?;
+        let eph = k256::ecdh::EphemeralSecret::generate_from_rng(&mut rng);
         let eph_pub = eph.public_key();
         let shared = eph.diffie_hellman(&recipient);
 

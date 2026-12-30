@@ -176,8 +176,10 @@ impl<'a> SealView for View<'a> {
             .map_err(|_| SealError::EncapsulationFailed("invalid public key".into()))?;
         let recipient_pub = PublicKey::from(recipient_pub);
 
-        // Generate ephemeral keypair
-        let ephemeral_secret = StaticSecret::random_from_rng(&mut rand::rng());
+        // Seed the ephemeral generator from the fallible OS-entropy seam; a
+        // failing seed source is an error.
+        let mut rng = crate::rng::seed_os_csrng().map_err(SealError::RngFailure)?;
+        let ephemeral_secret = StaticSecret::random_from_rng(&mut rng);
         let ephemeral_pub = PublicKey::from(&ephemeral_secret);
 
         // ECDH

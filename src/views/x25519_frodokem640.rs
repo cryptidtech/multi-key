@@ -18,7 +18,7 @@ use multi_hash::{Multihash, mh};
 use multi_trait::TryDecodeFrom;
 use multi_util::{Varbytes, Varuint};
 use x25519_dalek::{PublicKey, StaticSecret};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 const X25519_SEED_LEN: usize = 32;
 const X25519_PUB_LEN: usize = 32;
@@ -62,12 +62,13 @@ fn is_shake(codec: Codec) -> bool {
 }
 
 /// FrodoKEM-640 keypair for the given hybrid variant. Returns `(pub, secret)`.
-fn frodo_keypair(codec: Codec) -> (Vec<u8>, Zeroizing<Vec<u8>>) {
+fn frodo_keypair(codec: Codec) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Error> {
     if is_shake(codec) {
         super::frodokem_helper::keypair_640shake()
     } else {
         super::frodokem_helper::keypair_640aes()
     }
+    .map_err(|e| ConversionsError::SecretKeyFailure(e).into())
 }
 
 fn frodo_public_from_private(codec: Codec, secret: &[u8]) -> Result<Vec<u8>, Error> {
@@ -97,15 +98,20 @@ fn frodo_decap(codec: Codec, secret: &[u8], ct: &[u8]) -> Result<Zeroizing<Vec<u
     .map_err(|e| SealError::DecapsulationFailed(e).into())
 }
 
-/// Generate a hybrid private key for the builder: `x25519_seed (32) || frodo_secret`.
-pub(crate) fn generate_private_key(codec: Codec) -> Vec<u8> {
+/// Generate a hybrid private key for the builder: `x25519_seed (32) ||
+/// frodo_secret`. The x25519 seed is zeroized once consumed and the
+/// composite returns as a zeroizing buffer; entropy failure is an error,
+/// never a bare `rand::rng()` fill.
+pub(crate) fn generate_private_key(codec: Codec) -> Result<Zeroizing<Vec<u8>>, Error> {
     let mut x25519_seed = [0u8; X25519_SEED_LEN];
-    rand_core::Rng::fill_bytes(&mut rand::rng(), &mut x25519_seed);
-    let (_pub, frodo_secret) = frodo_keypair(codec);
+    crate::rng::os_fill(&mut x25519_seed)
+        .map_err(|e| ConversionsError::SecretKeyFailure(format!("os entropy failure: {e}")))?;
+    let (_pub, frodo_secret) = frodo_keypair(codec)?;
     let mut out = Vec::with_capacity(X25519_SEED_LEN + frodo_secret.len());
     out.extend_from_slice(&x25519_seed);
+    x25519_seed.zeroize();
     out.extend_from_slice(&frodo_secret);
-    out
+    Ok(Zeroizing::new(out))
 }
 
 pub(crate) struct View<'a> {
@@ -284,8 +290,10 @@ impl<'a> SealView for View<'a> {
             .map_err(|_| SealError::EncapsulationFailed("invalid x25519 public key".into()))?;
         let recipient_x25519_pub = PublicKey::from(x25519_pub_arr);
 
-        // X25519: ephemeral ECDH
-        let ephemeral_secret = StaticSecret::random_from_rng(&mut rand::rng());
+        // X25519: ephemeral ECDH. Seed the ephemeral generator from the
+        // fallible OS-entropy seam; a failing seed source is an error.
+        let mut rng = crate::rng::seed_os_csrng().map_err(SealError::RngFailure)?;
+        let ephemeral_secret = StaticSecret::random_from_rng(&mut rng);
         let ephemeral_pub = PublicKey::from(&ephemeral_secret);
         let ss_x25519 = ephemeral_secret.diffie_hellman(&recipient_x25519_pub);
 

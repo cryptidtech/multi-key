@@ -18,26 +18,6 @@ use zeroize::Zeroizing;
 
 const SNTRUP_SEED_LENGTH: usize = 32;
 
-/// Compatibility wrapper: allows `rand 0.8` OsRng to satisfy `rand_core 0.10`
-/// `CryptoRng` required by the `sntrup` crate.
-struct OsRng010;
-
-impl rand_core::TryRng for OsRng010 {
-    type Error = core::convert::Infallible;
-
-    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-        Ok(rand_core::Rng::next_u32(&mut rand::rng()))
-    }
-    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-        Ok(rand_core::Rng::next_u64(&mut rand::rng()))
-    }
-    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
-        rand_core::Rng::fill_bytes(&mut rand::rng(), dst);
-        Ok(())
-    }
-}
-impl rand_core::TryCryptoRng for OsRng010 {}
-
 /// Decoded sealed message: (kem_ct, aead_codec, nonce, ciphertext+tag)
 type SealedParts = (Vec<u8>, Codec, Vec<u8>, Vec<u8>);
 
@@ -124,7 +104,9 @@ fn generate_public_key(priv_codec: Codec, seed: &[u8; 32]) -> Result<Vec<u8>, Er
 
 /// Encapsulate with a public key, returning (ciphertext_bytes, shared_secret_bytes).
 fn kem_encapsulate(pub_codec: Codec, pub_bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Error> {
-    let mut rng = OsRng010;
+    // Seed the encapsulation generator from the fallible OS-entropy seam; a
+    // failing seed source is a seal error, not a hidden draw.
+    let mut rng = crate::rng::seed_os_csrng().map_err(SealError::RngFailure)?;
     match pub_codec {
         Codec::Sntrup761Pub => {
             let ek = sntrup::sntrup761::EncapsulationKey::try_from(pub_bytes)

@@ -150,6 +150,18 @@ fn decapsulate<P: HqcParams>(secret: &[u8], ct: &[u8]) -> Result<Zeroizing<Vec<u
 /// Generates the private key bytes (the full decapsulation key) of an HQC
 /// private-key codec from `rng`.
 pub(crate) fn generate_private_key(
+/// Encapsulate with a public key from the caller-injectable fallible entropic
+/// source: a failing seed source is a seal error, never a hidden thread-local
+/// draw.
+fn encapsulate_with(
+    level: Level,
+    public: &[u8],
+    src: &mut impl rand::TryCryptoRng,
+) -> Result<Encapsulated, SealError> {
+    let mut rng = crate::rng::seed_csrng(src).map_err(SealError::RngFailure)?;
+    level.encapsulate(public, &mut rng)
+}
+
     codec: Codec,
     rng: &mut impl CryptoRng,
 ) -> Result<Zeroizing<Vec<u8>>, Error> {
@@ -292,7 +304,7 @@ impl<'a> SealView for View<'a> {
         }
 
         let pub_bytes = self.key_bytes()?;
-        let (kem_ct, shared_secret) = level.encapsulate(&pub_bytes, &mut rand::rng())?;
+        let (kem_ct, shared_secret) = encapsulate_with(level, &pub_bytes, &mut rand::rngs::SysRng)?;
 
         // Derive AEAD key from shared secret via HKDF. HQC-KEM is an
         // FO-transform KEM whose shared secret already binds the ciphertext
@@ -698,5 +710,52 @@ mod tests {
 
         // a non-HQC codec is not an HQC private key
         assert!(generate_private_key(Codec::Mlkem768Priv, &mut rand::rng()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod x2_seam {
+    use super::*;
+
+    struct FailingSource;
+    #[derive(Debug)]
+    struct FailingSourceError;
+
+    impl core::fmt::Display for FailingSourceError {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            f.write_str("failing test entropy source")
+        }
+    }
+    impl core::error::Error for FailingSourceError {}
+    impl rand::TryRng for FailingSource {
+        type Error = FailingSourceError;
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            Err(FailingSourceError)
+        }
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Err(FailingSourceError)
+        }
+        fn try_fill_bytes(&mut self, _dst: &mut [u8]) -> Result<(), Self::Error> {
+            Err(FailingSourceError)
+        }
+    }
+    impl rand::TryCryptoRng for FailingSource {}
+
+    /// A failing generator must surface as a seal error, never a panic and
+    /// never a hidden thread-local draw.
+    #[test]
+    fn encapsulate_with_reports_a_failing_generator() {
+        let level = Level::of_public(Codec::Hqc128Pub).expect("hqc-128 codec maps to a level");
+        let err = match encapsulate_with(level, &[], &mut FailingSource) {
+            Err(e) => e,
+            Ok(_) => panic!("a failing generator must surface as an error"),
+        };
+        assert!(matches!(err, SealError::RngFailure(_)));
+    }
+
+    /// The shared fallible CSPRNG seam must accept the failing source.
+    #[test]
+    fn rng_seam_accepts_a_failing_source() {
+        assert!(crate::rng::seed_csrng(&mut FailingSource).is_err());
     }
 }

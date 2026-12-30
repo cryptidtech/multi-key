@@ -90,14 +90,15 @@ fn public_from_private(codec: Codec, secret_bytes: &[u8]) -> Result<Vec<u8>, Err
 
 fn keypair(codec: Codec) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Error> {
     match codec {
-        Codec::FrodoKem640AesPriv => Ok(super::frodokem_helper::keypair_640aes()),
-        Codec::FrodoKem976AesPriv => Ok(super::frodokem_helper::keypair_976aes()),
-        Codec::FrodoKem1344AesPriv => Ok(super::frodokem_helper::keypair_1344aes()),
-        Codec::FrodoKem640ShakePriv => Ok(super::frodokem_helper::keypair_640shake()),
-        Codec::FrodoKem976ShakePriv => Ok(super::frodokem_helper::keypair_976shake()),
-        Codec::FrodoKem1344ShakePriv => Ok(super::frodokem_helper::keypair_1344shake()),
-        _ => Err(ConversionsError::SecretKeyFailure("not a FrodoKEM private key".into()).into()),
+        Codec::FrodoKem640AesPriv => super::frodokem_helper::keypair_640aes(),
+        Codec::FrodoKem976AesPriv => super::frodokem_helper::keypair_976aes(),
+        Codec::FrodoKem1344AesPriv => super::frodokem_helper::keypair_1344aes(),
+        Codec::FrodoKem640ShakePriv => super::frodokem_helper::keypair_640shake(),
+        Codec::FrodoKem976ShakePriv => super::frodokem_helper::keypair_976shake(),
+        Codec::FrodoKem1344ShakePriv => super::frodokem_helper::keypair_1344shake(),
+        _ => Err("not a FrodoKEM private key".to_string()),
     }
+    .map_err(|e| ConversionsError::SecretKeyFailure(e).into())
 }
 
 fn encap(codec: Codec, pub_key_bytes: &[u8]) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Error> {

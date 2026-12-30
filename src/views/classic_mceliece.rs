@@ -210,8 +210,9 @@ impl<'a> SealView for View<'a> {
         let ek = ALGORITHM
             .encapsulation_key_from_bytes(&pub_bytes)
             .map_err(|e| SealError::EncapsulationFailed(e.to_string()))?;
+        let mut rng = crate::rng::seed_os_csrng().map_err(SealError::RngFailure)?;
         let (ct, ss) = ALGORITHM
-            .encapsulate(&ek, rand::rng())
+            .encapsulate(&ek, &mut rng)
             .map_err(|e| SealError::EncapsulationFailed(e.to_string()))?;
         let kem_ct = ct.value();
         let shared_secret = ss.value();

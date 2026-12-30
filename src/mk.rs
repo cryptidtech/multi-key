@@ -940,37 +940,33 @@ impl Builder {
                 k256::SecretKey::generate_from_rng(rng).to_bytes().to_vec()
             }
             #[cfg(feature = "bls12-381")]
-            (Codec::Bls12381G1Priv, _) => {
-                blsful::Bls12381G1::new_secret_key().to_be_bytes().to_vec()
-            }
+            (Codec::Bls12381G1Priv, rng) => blsful::Bls12381G1::random_secret_key(&mut *rng)
+                .to_be_bytes()
+                .to_vec(),
             #[cfg(feature = "bls12-381")]
-            (Codec::Bls12381G2Priv, _) => {
-                blsful::Bls12381G2::new_secret_key().to_be_bytes().to_vec()
-            }
+            (Codec::Bls12381G2Priv, rng) => blsful::Bls12381G2::random_secret_key(&mut *rng)
+                .to_be_bytes()
+                .to_vec(),
             #[cfg(feature = "fn-dsa")]
-            (Codec::FnDsa512Priv, _) => {
+            (Codec::FnDsa512Priv, rng) => {
                 let mut kg = KeyPairGeneratorStandard::default();
                 let mut sign_key = vec![0u8; sign_key_size(FN_DSA_LOGN_512)];
                 let mut vrfy_key = vec![0u8; vrfy_key_size(FN_DSA_LOGN_512)];
-                kg.keygen(
-                    FN_DSA_LOGN_512,
-                    &mut rand_core_06::OsRng,
-                    &mut sign_key,
-                    &mut vrfy_key,
-                );
+                // Bridge the caller's generator to fn-dsa's rand_core 0.6
+                // interface.
+                let mut csprng = crate::rng::fn_dsa_csrng(rng);
+                kg.keygen(FN_DSA_LOGN_512, &mut csprng, &mut sign_key, &mut vrfy_key);
                 sign_key
             }
             #[cfg(feature = "fn-dsa")]
-            (Codec::FnDsa1024Priv, _) => {
+            (Codec::FnDsa1024Priv, rng) => {
                 let mut kg = KeyPairGeneratorStandard::default();
                 let mut sign_key = vec![0u8; sign_key_size(FN_DSA_LOGN_1024)];
                 let mut vrfy_key = vec![0u8; vrfy_key_size(FN_DSA_LOGN_1024)];
-                kg.keygen(
-                    FN_DSA_LOGN_1024,
-                    &mut rand_core_06::OsRng,
-                    &mut sign_key,
-                    &mut vrfy_key,
-                );
+                // Bridge the caller's generator to fn-dsa's rand_core 0.6
+                // interface.
+                let mut csprng = crate::rng::fn_dsa_csrng(rng);
+                kg.keygen(FN_DSA_LOGN_1024, &mut csprng, &mut sign_key, &mut vrfy_key);
                 sign_key
             }
             #[cfg(feature = "ml-dsa")]
@@ -1063,7 +1059,7 @@ impl Builder {
             #[cfg(all(feature = "curve25519", feature = "frodokem"))]
             (Codec::X25519Frodokem640AesPriv | Codec::X25519Frodokem640ShakePriv, _) => {
                 // x25519_seed (32) || frodokem full secret key
-                x25519_frodokem640::generate_private_key(codec)
+                x25519_frodokem640::generate_private_key(codec)?.to_vec()
             }
             #[cfg(all(feature = "curve25519", feature = "ml-kem"))]
             (Codec::X25519Mlkem768Priv, rng) => {
@@ -1090,26 +1086,28 @@ impl Builder {
             (Codec::Bls12381G1Mldsa65Priv, rng) => {
                 // bls_g1_secret (32) || ml_dsa_65_seed (32) = 64 bytes
                 let mut out = Vec::with_capacity(64);
-                out.extend_from_slice(&blsful::Bls12381G1::new_secret_key().to_be_bytes());
+                out.extend_from_slice(
+                    &blsful::Bls12381G1::random_secret_key(&mut *rng).to_be_bytes(),
+                );
                 let mut mldsa_seed = [0u8; 32];
                 rng.fill_bytes(&mut mldsa_seed);
                 out.extend_from_slice(&mldsa_seed);
                 out
             }
             #[cfg(all(feature = "bls12-381", feature = "fn-dsa"))]
-            (Codec::Bls12381G1Fndsa512Priv, _) => {
+            (Codec::Bls12381G1Fndsa512Priv, rng) => {
                 // bls_g1_secret (32) || fn_dsa_512_signing_key
                 let mut out = Vec::new();
-                out.extend_from_slice(&blsful::Bls12381G1::new_secret_key().to_be_bytes());
+                out.extend_from_slice(
+                    &blsful::Bls12381G1::random_secret_key(&mut *rng).to_be_bytes(),
+                );
                 let mut kg = KeyPairGeneratorStandard::default();
                 let mut sign_key = vec![0u8; sign_key_size(FN_DSA_LOGN_512)];
                 let mut vrfy_key = vec![0u8; vrfy_key_size(FN_DSA_LOGN_512)];
-                kg.keygen(
-                    FN_DSA_LOGN_512,
-                    &mut rand_core_06::OsRng,
-                    &mut sign_key,
-                    &mut vrfy_key,
-                );
+                // Bridge the caller's generator to fn-dsa's rand_core 0.6
+                // interface.
+                let mut csprng = crate::rng::fn_dsa_csrng(rng);
+                kg.keygen(FN_DSA_LOGN_512, &mut csprng, &mut sign_key, &mut vrfy_key);
                 out.extend_from_slice(&sign_key);
                 out
             }
@@ -1117,7 +1115,9 @@ impl Builder {
             (Codec::Bls12381G1Mayo1Priv | Codec::Bls12381G1Mayo2Priv, rng) => {
                 // bls_g1_secret (32) || mayo_seed (24) = 56 bytes
                 let mut out = Vec::with_capacity(56);
-                out.extend_from_slice(&blsful::Bls12381G1::new_secret_key().to_be_bytes());
+                out.extend_from_slice(
+                    &blsful::Bls12381G1::random_secret_key(&mut *rng).to_be_bytes(),
+                );
                 let mut mayo_seed = [0u8; 24];
                 rng.fill_bytes(&mut mayo_seed);
                 out.extend_from_slice(&mayo_seed);
@@ -1131,12 +1131,10 @@ impl Builder {
                 let mut kg = KeyPairGeneratorStandard::default();
                 let mut sign_key = vec![0u8; sign_key_size(FN_DSA_LOGN_512)];
                 let mut vrfy_key = vec![0u8; vrfy_key_size(FN_DSA_LOGN_512)];
-                kg.keygen(
-                    FN_DSA_LOGN_512,
-                    &mut rand_core_06::OsRng,
-                    &mut sign_key,
-                    &mut vrfy_key,
-                );
+                // Bridge the caller's generator to fn-dsa's rand_core 0.6
+                // interface.
+                let mut csprng = crate::rng::fn_dsa_csrng(rng);
+                kg.keygen(FN_DSA_LOGN_512, &mut csprng, &mut sign_key, &mut vrfy_key);
                 let mut out = Vec::with_capacity(32 + sign_key.len());
                 out.extend_from_slice(&ed_seed);
                 out.extend_from_slice(&sign_key);
@@ -1181,29 +1179,53 @@ impl Builder {
                     .to_vec()
             }
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaSha2128FPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_128f>(),
+            (Codec::SlhDsaSha2128FPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_128f>()
+                .map_err(|e| ConversionsError::SecretKeyFailure(e))?,
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaSha2128SPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_128s>(),
+            (Codec::SlhDsaSha2128SPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_128s>()
+                .map_err(|e| ConversionsError::SecretKeyFailure(e))?,
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaSha2192FPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_192f>(),
+            (Codec::SlhDsaSha2192FPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_192f>()
+                .map_err(|e| ConversionsError::SecretKeyFailure(e))?,
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaSha2192SPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_192s>(),
+            (Codec::SlhDsaSha2192SPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_192s>()
+                .map_err(|e| ConversionsError::SecretKeyFailure(e))?,
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaSha2256FPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_256f>(),
+            (Codec::SlhDsaSha2256FPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_256f>()
+                .map_err(|e| ConversionsError::SecretKeyFailure(e))?,
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaSha2256SPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_256s>(),
+            (Codec::SlhDsaSha2256SPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_256s>()
+                .map_err(|e| ConversionsError::SecretKeyFailure(e))?,
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaShake128FPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake128f>(),
+            (Codec::SlhDsaShake128FPriv, _) => {
+                slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake128f>()
+                    .map_err(|e| ConversionsError::SecretKeyFailure(e))?
+            }
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaShake128SPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake128s>(),
+            (Codec::SlhDsaShake128SPriv, _) => {
+                slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake128s>()
+                    .map_err(|e| ConversionsError::SecretKeyFailure(e))?
+            }
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaShake192FPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake192f>(),
+            (Codec::SlhDsaShake192FPriv, _) => {
+                slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake192f>()
+                    .map_err(|e| ConversionsError::SecretKeyFailure(e))?
+            }
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaShake192SPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake192s>(),
+            (Codec::SlhDsaShake192SPriv, _) => {
+                slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake192s>()
+                    .map_err(|e| ConversionsError::SecretKeyFailure(e))?
+            }
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaShake256FPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake256f>(),
+            (Codec::SlhDsaShake256FPriv, _) => {
+                slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake256f>()
+                    .map_err(|e| ConversionsError::SecretKeyFailure(e))?
+            }
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaShake256SPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake256s>(),
+            (Codec::SlhDsaShake256SPriv, _) => {
+                slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake256s>()
+                    .map_err(|e| ConversionsError::SecretKeyFailure(e))?
+            }
             #[cfg(feature = "lamport")]
             (
                 Codec::LamportSha3256Priv

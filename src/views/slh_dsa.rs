@@ -50,15 +50,24 @@ pub const ALGORITHM_NAME_SHAKE_256F: &str = "slh-dsa-shake-256f@multikey";
 /// SSH algorithm name for SLH-DSA-SHAKE-256s
 pub const ALGORITHM_NAME_SHAKE_256S: &str = "slh-dsa-shake-256s@multikey";
 
-/// Generate SLH-DSA key bytes for the given parameter set. Used by Builder::new_from_random_bytes.
-pub(crate) fn gen_slh_dsa_key<P>() -> Vec<u8>
+/// Generate SLH-DSA key bytes for the given parameter set with entropy drawn
+/// from the caller-injectable fallible source: a failing seed source is
+/// `Err`, never the unwrap panic of the former `UnwrapErr(SysRng)` generator.
+pub(crate) fn gen_slh_dsa_key_with<P>(src: &mut impl rand::TryCryptoRng) -> Result<Vec<u8>, String>
 where
     P: ParameterSet,
 {
-    // slh-dsa 0.2.0-rc.5 uses rand_core 0.10 CryptoRng; use getrandom 0.4 SysRng.
-    use getrandom::rand_core::UnwrapErr;
-    let mut rng = UnwrapErr(getrandom::SysRng);
-    SigningKey::<P>::new(&mut rng).to_vec()
+    let mut rng = crate::rng::seed_csrng(src)?;
+    Ok(SigningKey::<P>::new(&mut rng).to_vec())
+}
+
+/// Generate SLH-DSA key bytes for the given parameter set. Used by
+/// `Builder::new_from_random_bytes`.
+pub(crate) fn gen_slh_dsa_key<P>() -> Result<Vec<u8>, String>
+where
+    P: ParameterSet,
+{
+    gen_slh_dsa_key_with::<P>(&mut rand::rngs::SysRng)
 }
 
 fn is_slh_dsa_priv(codec: Codec) -> bool {
@@ -675,5 +684,41 @@ impl<'a> VerifyView for View<'a> {
             }
             _ => Err(ConversionsError::PublicKeyFailure("invalid public key length".into()).into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod x2_seam {
+    struct FailingSource;
+    #[derive(Debug)]
+    struct FailingSourceError;
+
+    impl core::fmt::Display for FailingSourceError {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            f.write_str("failing test entropy source")
+        }
+    }
+    impl core::error::Error for FailingSourceError {}
+    impl rand::TryRng for FailingSource {
+        type Error = FailingSourceError;
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            Err(FailingSourceError)
+        }
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Err(FailingSourceError)
+        }
+        fn try_fill_bytes(&mut self, _dst: &mut [u8]) -> Result<(), Self::Error> {
+            Err(FailingSourceError)
+        }
+    }
+    impl rand::TryCryptoRng for FailingSource {}
+
+    /// SLH-DSA key generation from a failing seed source must be an error,
+    /// never an unwrap panic.
+    #[test]
+    fn gen_key_with_reports_a_failing_generator() {
+        let err = super::gen_slh_dsa_key_with::<::slh_dsa::Sha2_128f>(&mut FailingSource)
+            .expect_err("a failing entropy source must surface as an error");
+        assert!(err.contains("failing test entropy source"));
     }
 }

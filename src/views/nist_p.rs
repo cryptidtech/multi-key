@@ -537,7 +537,7 @@ impl<'a> SealView for View<'a> {
             Codec::P256Pub => {
                 let recipient = p256::PublicKey::from_sec1_bytes(&pub_bytes)
                     .map_err(|e| SealError::EncapsulationFailed(e.to_string()))?;
-                let eph = p256::ecdh::EphemeralSecret::generate_from_rng(&mut rand::rng());
+                let eph = p256::ecdh::EphemeralSecret::generate_from_rng(&mut rng);
                 let eph_pub = eph.public_key();
                 let shared = eph.diffie_hellman(&recipient);
                 let sealed = seal_from_shared(
@@ -555,12 +555,13 @@ impl<'a> SealView for View<'a> {
             Codec::P384Pub => {
                 let recipient = p384::PublicKey::from_sec1_bytes(&pub_bytes)
                     .map_err(|e| SealError::EncapsulationFailed(e.to_string()))?;
-                let eph = p384::ecdh::EphemeralSecret::generate_from_rng(&mut rand::rng());
+                let eph = p384::ecdh::EphemeralSecret::generate_from_rng(&mut rng);
                 let eph_pub = eph.public_key();
                 let shared = eph.diffie_hellman(&recipient);
                 let sealed = seal_from_shared(
                     aead_codec,
                     shared.raw_secret_bytes().as_slice(),
+        let mut rng = crate::rng::seed_os_csrng().map_err(SealError::RngFailure)?;
                     plaintext,
                     aad,
                 )?;
@@ -573,7 +574,7 @@ impl<'a> SealView for View<'a> {
             Codec::P521Pub => {
                 let recipient = p521::PublicKey::from_sec1_bytes(&pub_bytes)
                     .map_err(|e| SealError::EncapsulationFailed(e.to_string()))?;
-                let eph = p521::ecdh::EphemeralSecret::generate_from_rng(&mut rand::rng());
+                let eph = p521::ecdh::EphemeralSecret::generate_from_rng(&mut rng);
                 let eph_pub = eph.public_key();
                 let shared = eph.diffie_hellman(&recipient);
                 let sealed = seal_from_shared(

@@ -227,8 +227,10 @@ impl<'a> SealView for View<'a> {
             .map_err(|_| SealError::EncapsulationFailed("invalid x25519 public key".into()))?;
         let recipient_x25519_pub = PublicKey::from(x25519_pub_arr);
 
-        // X25519: ephemeral ECDH
-        let ephemeral_secret = StaticSecret::random_from_rng(&mut rand::rng());
+        // Seed one generator from the fallible OS-entropy seam for both legs;
+        // a failing seed source is an error.
+        let mut rng = crate::rng::seed_os_csrng().map_err(SealError::RngFailure)?;
+        let ephemeral_secret = StaticSecret::random_from_rng(&mut rng);
         let ephemeral_pub = PublicKey::from(&ephemeral_secret);
         let ss_x25519 = ephemeral_secret.diffie_hellman(&recipient_x25519_pub);
 
@@ -237,7 +239,7 @@ impl<'a> SealView for View<'a> {
             .encapsulation_key_from_bytes(&pub_bytes[X25519_PUB_LEN..])
             .map_err(|e| SealError::EncapsulationFailed(e.to_string()))?;
         let (ct, ss_mceliece) = ALGORITHM
-            .encapsulate(&ek, rand::rng())
+            .encapsulate(&ek, &mut rng)
             .map_err(|e| SealError::EncapsulationFailed(e.to_string()))?;
         let mceliece_ct = ct.value();
 

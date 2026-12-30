@@ -254,13 +254,11 @@ impl<'a> SignView for View<'a> {
 
         let logn = key.get_logn();
         let mut sig = vec![0u8; signature_size(logn)];
-        key.sign(
-            &mut rand_core_06::OsRng,
-            &DOMAIN_NONE,
-            &HASH_ID_RAW,
-            msg,
-            &mut sig,
-        );
+        // Bridge the OS-seeded generator to fn-dsa's rand_core 0.6 interface;
+        // a failing OS seed source is a sign error.
+        let mut rng = crate::rng::seed_os_csrng().map_err(SignError::RngFailure)?;
+        let mut csprng = crate::rng::fn_dsa_csrng(&mut rng);
+        key.sign(&mut csprng, &DOMAIN_NONE, &HASH_ID_RAW, msg, &mut sig);
 
         let msig_codec = if logn == FN_DSA_LOGN_512 {
             Codec::FnDsa512Msig

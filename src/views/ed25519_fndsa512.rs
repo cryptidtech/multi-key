@@ -184,13 +184,11 @@ impl<'a> SignView for View<'a> {
         m2.extend_from_slice(&s1.to_bytes());
 
         let mut s2 = vec![0u8; signature_size(LOGN)];
-        fndsa_sk.sign(
-            &mut rand_core_06::OsRng,
-            &DOMAIN_NONE,
-            &HASH_ID_RAW,
-            &m2,
-            &mut s2,
-        );
+        // Bridge the OS-seeded generator to fn-dsa's rand_core 0.6 interface;
+        // a failing OS seed source is a sign error.
+        let mut rng = crate::rng::seed_os_csrng().map_err(SignError::RngFailure)?;
+        let mut csprng = crate::rng::fn_dsa_csrng(&mut rng);
+        fndsa_sk.sign(&mut csprng, &DOMAIN_NONE, &HASH_ID_RAW, &m2, &mut s2);
 
         // Step 3: sig = s1 || s2
         let mut sig_bytes = Vec::with_capacity(ED25519_SIG_LEN + s2.len());

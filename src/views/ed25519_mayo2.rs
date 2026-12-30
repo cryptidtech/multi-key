@@ -183,9 +183,11 @@ impl<'a> SignView for View<'a> {
         m2.extend_from_slice(&s1.to_bytes());
 
         let s2 = {
-            use signature::Signer;
+            // Seed the MAYO salt generator from the fallible OS-entropy seam;
+            // a failing seed source is a sign error, never a hidden draw.
+            let mut rng = crate::rng::seed_os_csrng().map_err(SignError::RngFailure)?;
             kp.signing_key()
-                .try_sign(&m2)
+                .sign_with_rng(&mut rng, &m2)
                 .map_err(|e| SignError::SigningFailed(e.to_string()))?
         };
 

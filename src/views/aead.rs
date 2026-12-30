@@ -67,10 +67,9 @@ pub(crate) fn aead_seal(
     plaintext: &[u8],
     aad: &[u8],
 ) -> Result<(Vec<u8>, Vec<u8>), SealError> {
-    use rand::Rng;
     let ns = nonce_size(codec)?;
     let mut nonce_bytes = vec![0u8; ns];
-    rand::rng().fill_bytes(&mut nonce_bytes);
+    crate::rng::os_fill(&mut nonce_bytes).map_err(SealError::RngFailure)?;
 
     let ct = match codec {
         Codec::Chacha20Poly1305 => {

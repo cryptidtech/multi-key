@@ -26,7 +26,6 @@ use multi_hash::{Multihash, mh};
 use multi_sig::{Multisig, ViewBuilder, ms, views::bls12381::SchemeTypeId};
 use multi_trait::TryDecodeFrom;
 use multi_util::{Varbytes, Varuint};
-use rand_core::Rng;
 use ssh_encoding::{Decode, Decoder, Encode};
 use std::{array::TryFromSliceError, collections::BTreeMap};
 use zeroize::Zeroizing;
@@ -857,8 +856,13 @@ impl<'a> ThresholdView for View<'a> {
                         "failed to create secret key".to_string(),
                     ))?
                 };
+                // Seed the share-mint generator from the fallible OS-entropy
+                // seam; a failing seed source is a key-split error, never a
+                // hidden thread-local draw.
+                let rng = crate::rng::seed_os_csrng()
+                    .map_err(|e| ConversionsError::SecretKeyFailure(format!("share mint: {e}")))?;
                 let key_shares = secret_key
-                    .split(threshold, limit)
+                    .split_with_rng(threshold, limit, rng)
                     .map_err(ThresholdError::Bls)?;
 
                 let mut shares = Vec::with_capacity(key_shares.len());
@@ -900,8 +904,13 @@ impl<'a> ThresholdView for View<'a> {
                     ))?
                 };
 
+                // Seed the share-mint generator from the fallible OS-entropy
+                // seam; a failing seed source is a key-split error, never a
+                // hidden thread-local draw.
+                let rng = crate::rng::seed_os_csrng()
+                    .map_err(|e| ConversionsError::SecretKeyFailure(format!("share mint: {e}")))?;
                 let key_shares = secret_key
-                    .split(threshold, limit)
+                    .split_with_rng(threshold, limit, rng)
                     .map_err(ThresholdError::Bls)?;
 
                 let mut shares = Vec::with_capacity(key_shares.len());
@@ -1487,16 +1496,24 @@ impl<'a> SealView for View<'a> {
         // Generate a fresh per-message identifier.  The recipient proves key
         // ownership by signing this id; the resulting signature is the
         // decryption token.  Using a random id ensures each ciphertext is
-        // bound to a unique commitment, preventing token reuse across messages.
+        // bound to a unique commitment, preventing token reuse across
+        // messages. Entropy comes from the fallible OS seam: a failing source
+        // is a seal error, never a hidden thread-local draw.
         let mut id = [0u8; 32];
-        rand::rng().fill_bytes(&mut id);
+        crate::rng::os_fill(&mut id).map_err(SealError::RngFailure)?;
+        let rng = crate::rng::seed_os_csrng().map_err(SealError::RngFailure)?;
 
         match self.mk.codec {
             Codec::Bls12381G1Pub => {
                 let pub_key = PublicKey::<Bls12381G1Impl>::try_from(key_bytes.as_slice())
                     .map_err(|e| SealError::EncapsulationFailed(e.to_string()))?;
                 let ct = pub_key
-                    .encrypt_time_lock(SignatureSchemes::ProofOfPossession, plaintext, id)
+                    .encrypt_time_lock_with_rng(
+                        SignatureSchemes::ProofOfPossession,
+                        plaintext,
+                        id,
+                        rng,
+                    )
                     .map_err(|e| SealError::EncapsulationFailed(e.to_string()))?;
                 let mut out = Vec::new();
                 encode_varbytes_into(&mut out, &id);
@@ -1509,7 +1526,12 @@ impl<'a> SealView for View<'a> {
                 let pub_key = PublicKey::<Bls12381G2Impl>::try_from(key_bytes.as_slice())
                     .map_err(|e| SealError::EncapsulationFailed(e.to_string()))?;
                 let ct = pub_key
-                    .encrypt_time_lock(SignatureSchemes::ProofOfPossession, plaintext, id)
+                    .encrypt_time_lock_with_rng(
+                        SignatureSchemes::ProofOfPossession,
+                        plaintext,
+                        id,
+                        rng,
+                    )
                     .map_err(|e| SealError::EncapsulationFailed(e.to_string()))?;
                 let mut out = Vec::new();
                 encode_varbytes_into(&mut out, &id);
@@ -1596,5 +1618,72 @@ impl<'a> OpenView for View<'a> {
             }
             _ => Err(SealError::NotDecapsulationKey.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod x2_seam {
+    use super::*;
+
+    /// Splitting must run on the injected generator: identically seeded
+    /// generators produce identical shares, and the shares recombine to the
+    /// source key.
+    #[test]
+    fn split_with_seeded_rng_round_trips() {
+        use rand::SeedableRng;
+
+        let sk: SecretKey<Bls12381G1Impl> = Option::from(
+            SecretKey::<Bls12381G1Impl>::from_be_bytes(&[0x11u8; SECRET_KEY_BYTES]),
+        )
+        .expect("valid bls g1 secret key");
+        let a = sk
+            .split_with_rng(2, 3, rand::rngs::StdRng::from_seed([7u8; 32]))
+            .expect("split a");
+        let b = sk
+            .split_with_rng(2, 3, rand::rngs::StdRng::from_seed([7u8; 32]))
+            .expect("split b");
+        assert_eq!(a.len(), 3);
+        assert_eq!(b.len(), 3);
+        for (x, y) in a.iter().zip(b.iter()) {
+            let (rx, ry) = (x.as_raw_value(), y.as_raw_value());
+            assert_eq!(
+                rx.identifier().0.to_be_bytes(),
+                ry.identifier().0.to_be_bytes()
+            );
+            assert_eq!(rx.value().0.to_be_bytes(), ry.value().0.to_be_bytes());
+        }
+        let recombined = SecretKey::<Bls12381G1Impl>::combine(&a).expect("combine");
+        assert_eq!(recombined.to_be_bytes(), sk.to_be_bytes());
+    }
+
+    /// Time-lock sealing must run on the injected generator: encrypt with
+    /// `encrypt_time_lock_with_rng`, then recover the plaintext the way the
+    /// view's `open` does (sign the id, decrypt).
+    #[test]
+    fn time_lock_round_trip_with_seeded_rng() {
+        use rand::SeedableRng;
+
+        let sk: SecretKey<Bls12381G1Impl> = Option::from(
+            SecretKey::<Bls12381G1Impl>::from_be_bytes(&[0x22u8; SECRET_KEY_BYTES]),
+        )
+        .expect("valid bls g1 secret key");
+        let pk = sk.public_key();
+        let id = [0x33u8; 32];
+        let ct = pk
+            .encrypt_time_lock_with_rng(
+                SignatureSchemes::ProofOfPossession,
+                b"time lock round trip",
+                id,
+                rand::rngs::StdRng::from_seed([9u8; 32]),
+            )
+            .expect("time-lock encrypt");
+        // Open side: encode, decode, produce the decryption token, decrypt.
+        let ct_bytes: Vec<u8> = Vec::try_from(&ct).expect("ct bytes");
+        let ct2 = TimeCryptCiphertext::<Bls12381G1Impl>::try_from(ct_bytes).expect("ct decode");
+        let token = sk
+            .sign(SignatureSchemes::ProofOfPossession, &id)
+            .expect("decryption token");
+        let pt = ct2.decrypt(&token).into_option().expect("decryption");
+        assert_eq!(pt.as_slice(), b"time lock round trip");
     }
 }

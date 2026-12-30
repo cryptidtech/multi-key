@@ -17,26 +17,6 @@ use sntrup::sntrup761::{self, EncapsulationKey};
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
-/// Compatibility wrapper: allows `rand 0.8` OsRng to satisfy `rand_core 0.10`
-/// `CryptoRng` required by the `sntrup` crate.
-struct OsRng010;
-
-impl rand_core::TryRng for OsRng010 {
-    type Error = core::convert::Infallible;
-
-    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-        Ok(rand_core::Rng::next_u32(&mut rand::rng()))
-    }
-    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-        Ok(rand_core::Rng::next_u64(&mut rand::rng()))
-    }
-    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
-        rand_core::Rng::fill_bytes(&mut rand::rng(), dst);
-        Ok(())
-    }
-}
-impl rand_core::TryCryptoRng for OsRng010 {}
-
 const X25519_SEED_LEN: usize = 32;
 const SNTRUP761_SEED_LEN: usize = 32;
 const PRIV_SEED_LEN: usize = X25519_SEED_LEN + SNTRUP761_SEED_LEN; // 64
@@ -236,13 +216,15 @@ impl<'a> SealView for View<'a> {
         let sntrup_ek = EncapsulationKey::try_from(&pub_bytes[X25519_PUB_LEN..])
             .map_err(|_| SealError::EncapsulationFailed("invalid sntrup761 public key".into()))?;
 
-        // X25519: generate ephemeral keypair and ECDH
-        let ephemeral_secret = StaticSecret::random_from_rng(&mut rand::rng());
+        // Seed one generator from the fallible OS-entropy seam for both legs;
+        // a failing seed source is an error.
+        let mut rng = crate::rng::seed_os_csrng().map_err(SealError::RngFailure)?;
+        let ephemeral_secret = StaticSecret::random_from_rng(&mut rng);
         let ephemeral_pub = PublicKey::from(&ephemeral_secret);
         let ss_x25519 = ephemeral_secret.diffie_hellman(&recipient_x25519_pub);
 
         // Sntrup761: encapsulate
-        let (sntrup_ct, ss_sntrup) = sntrup_ek.encapsulate(&mut OsRng010);
+        let (sntrup_ct, ss_sntrup) = sntrup_ek.encapsulate(&mut rng);
 
         // Combine shared secrets via BLAKE3
         let combined_ss = combine_shared_secrets(
