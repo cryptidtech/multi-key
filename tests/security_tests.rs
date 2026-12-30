@@ -255,8 +255,8 @@ fn test_chacha20_tampered_ciphertext_is_refused_with_legacy_fallback() {
 // which panics on any unexpected length (MK-19). These tests encode every
 // sealed message with one of the four AEAD codecs, rewrite the nonce field
 // by one byte, and require the open to refuse as an error. The rewrite
-// helpers are the phase-4 probe's (`p4-B-probes/MK-19.rs`), plus one
-// unmodified control the probe did not carry.
+// helpers carry the MK-19 defect reproductions, plus one
+// unmodified control.
 
 #[cfg(any(feature = "frodokem", feature = "hqc", feature = "curve25519"))]
 fn mk19_private_key(codec: Codec) -> Multikey {
@@ -333,7 +333,7 @@ fn mk19_retamper_nonce_kem_layout(
 
 /// Rebuild `[aead codec Codec][nonce Varbytes][ct Varbytes]` (the x25519
 /// sealed layout) with the nonce field rewritten.
-#[cfg(feature = "curve25519")]
+#[cfg(all(feature = "curve25519", feature = "chacha20", not(feature = "pqc")))]
 fn mk19_retamper_nonce_plain_layout(
     sealed: &[u8],
     tamper: impl Fn(usize, &[u8]) -> Vec<u8>,
@@ -355,9 +355,7 @@ fn mk19_retamper_nonce_plain_layout(
 /// Truncate the nonce by one byte.
 #[cfg(any(feature = "frodokem", feature = "hqc", feature = "curve25519"))]
 fn mk19_truncate_one(_len: usize, bytes: &[u8]) -> Vec<u8> {
-    if bytes.len() <= 1 {
-        panic!("no nonce to truncate");
-    }
+    assert!(bytes.len() > 1, "no nonce to truncate");
     bytes[..bytes.len() - 1].to_vec()
 }
 
@@ -486,7 +484,7 @@ fn mk19_nonce_truncation_hqc_leg() {
 
 /// The x25519 sealed leg: two truncations of the sealed nonce (12→11 on the
 /// 12-octet codecs) refuse; open binds the ephemeral key the seal returned.
-#[cfg(all(feature = "curve25519", feature = "chacha20"))]
+#[cfg(all(feature = "curve25519", feature = "chacha20", not(feature = "pqc")))]
 #[test]
 fn mk19_nonce_truncation_x25519_leg() {
     const AAD: &[u8] = b"mk19-aad";
@@ -531,7 +529,7 @@ fn mk19_nonce_truncation_x25519_leg() {
     );
 }
 
-/// The unmodified control the phase-4 probe lacked: the sealed blob with its
+/// The unmodified control: the sealed blob with its
 /// exact wire nonce opens and returns the same plaintext.
 #[cfg(all(feature = "frodokem", feature = "chacha20"))]
 #[test]

@@ -2,7 +2,7 @@
 //! MK-26 wire tests: `Builder::with_disclosure` refuses, rather than silently
 //! proceeding
 //!
-//! The phase-4 probe (`p4-B-probes/MK-26.rs`) recorded the defect: a
+//! The MK-26 defect: a
 //! `Partial` disclosure without a meta key built `Ok` with zero disclosure
 //! attributes and read back as `Full`, and a `FullConfidential` disclosure
 //! with values over the metadata encoding truncated `(65539, 65537)` to
@@ -13,9 +13,15 @@
 //! asserted in the unit tests of `src/views/threshold_meta.rs`, where the
 //! stamp runs on a caller-held map).
 //!
-//! This target needs the `threshold` feature and a ChaCha20 meta key.
+//! This target needs the `threshold`, `chacha20`, and `curve25519`
+//! features; the `pqc` profile rejects the Ed25519 keys it builds.
 
-#![cfg(all(feature = "threshold", feature = "chacha20"))]
+#![cfg(all(
+    feature = "threshold",
+    feature = "chacha20",
+    feature = "curve25519",
+    not(feature = "pqc")
+))]
 
 use multi_codec::Codec;
 use multi_key::{
@@ -177,7 +183,7 @@ fn mk26_limit_1024_is_accepted() {
     assert_eq!((t, n), (1024, 1024));
 }
 
-/// the control the phase-4 probe carried: a real meta key stamps the Partial
+/// a real meta key stamps the Partial
 /// shape and reads back (threshold, limit) unchanged
 #[test]
 fn mk26_control_with_meta_key_roundtrips() {

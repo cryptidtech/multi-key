@@ -242,7 +242,7 @@ fn test_encrypted_merkle_depth_refused() {
 // ── MK-18: the FN-DSA encrypted-key refusal must be live ────────────────────
 //
 // The FN-DSA view answered `is_encrypted() == false` no matter what rode the
-// attribute map (the phase-4 probe `p4-B-probes/MK-18.rs`), so the stamp-only
+// attribute map, so the stamp-only
 // state (a key the chacha20 path encrypted only once, or a mis-stamped export
 // that still carries plaintext key material) signed and published its secret.
 // The fixed contract: the view decodes the `KeyIsEncrypted` stamp like every
@@ -428,10 +428,10 @@ fn test_fndsa512_double_encrypt_refused() {
         .build()
         .unwrap()
         .encrypt();
-    let err = second
-        .err()
-        .expect("a second encryption must be refused")
-        .to_string();
+    let Err(err) = second else {
+        panic!("a second encryption must be refused")
+    };
+    let err = err.to_string();
     assert!(
         err.contains("encrypted already"),
         "the second encryption must refuse with the already-encrypted error: {err}"

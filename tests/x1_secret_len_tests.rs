@@ -5,12 +5,19 @@
 //! (recipient-side ECDH) operations. An over-size key must be rejected, not
 //! truncated.
 //!
-//! Written before the X1 fixes land, so the matrix below fails on code that
-//! slices `&secret_bytes[..LEN]`: short keys panic, over-size keys are
-//! silently truncated. The secp256k1 public-key and sign paths already
+//! The matrix rejects any code that slices `&secret_bytes[..LEN]`: short
+//! keys panic, over-size keys are silently truncated. The secp256k1 public-key and sign paths already
 //! carry the length guard and act as reference controls; the seal path
 //! parses a public key (never the secret) and acts as the ECDH
 //! encapsulation control.
+
+#![cfg(all(
+    feature = "p256",
+    feature = "p384",
+    feature = "p521",
+    feature = "secp256k1",
+    not(feature = "pqc")
+))]
 
 use multi_codec::Codec;
 use multi_key::error::{ConversionsError, SealError};
