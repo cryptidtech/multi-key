@@ -2489,25 +2489,27 @@ impl Builder {
     /// In `ThresholdDisclosure::FullConfidential` mode, both t and n are encrypted.
     ///
     /// `meta_key` is required for Partial/FullConfidential modes.
+    ///
+    /// # Errors
+    ///
+    /// Returns every rejection of the stamp: a threshold or limit above
+    /// `multi_sig::MAX_THRESHOLD_PARTICIPANTS` in any mode, a missing meta key
+    /// for an encrypted mode, an unavailable meta encryption without the
+    /// `chacha20` feature, and an AEAD seal failure. A failed call leaves the
+    /// attributes as they were.
     pub fn with_disclosure(
         self,
         mode: threshold_meta::ThresholdDisclosure,
         meta_key: Option<&Multikey>,
         threshold: usize,
         limit: usize,
-    ) -> Self {
+    ) -> Result<Self, Error> {
         let mut attributes = self.attributes.unwrap_or_default();
-        let _ = threshold_meta::stamp_disclosure_attrs(
-            &mut attributes,
-            mode,
-            threshold,
-            limit,
-            meta_key,
-        );
-        Self {
+        threshold_meta::stamp_disclosure_attrs(&mut attributes, mode, threshold, limit, meta_key)?;
+        Ok(Self {
             attributes: Some(attributes),
             ..self
-        }
+        })
     }
 
     /// Stamp pre-encrypted threshold metadata directly (advanced use).
