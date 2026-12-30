@@ -132,6 +132,12 @@ pub(crate) fn aead_seal(
 }
 
 /// Decrypt ciphertext with the given AEAD codec, key, and nonce.
+///
+/// The sealed-header nonce is attacker-controlled wire data: the AEAD crates'
+/// `Nonce::from_slice` panics on any unexpected length (MK-19), so the open
+/// compares the nonce length against the codec's expected size first and
+/// refuses a difference as an error. Every seal/open path of the crate funnels
+/// through this function, so no caller needs its own guard.
 #[allow(deprecated)]
 pub(crate) fn aead_open(
     codec: Codec,
@@ -140,6 +146,14 @@ pub(crate) fn aead_open(
     ct_tag: &[u8],
     aad: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, SealError> {
+    let ns = nonce_size(codec)?;
+    if nonce.len() != ns {
+        return Err(SealError::InvalidFormat(format!(
+            "AEAD nonce length {}, expected {}",
+            nonce.len(),
+            ns
+        )));
+    }
     let pt = match codec {
         Codec::Chacha20Poly1305 => {
             let cipher =
@@ -350,5 +364,81 @@ mod tests {
             encode_hybrid_sealed(&[1], &[2, 3], &[4], &[5, 6]),
             vec![1, 1, 2, 2, 3, 1, 4, 2, 5, 6]
         );
+    }
+
+    // ── MK-19 ───────────────────────────────────────────────────────────────
+
+    /// Open with the nonce rewritten to `len` bytes and expect `InvalidFormat`.
+    ///
+    /// The sealed-header nonce is attacker-controlled wire data; the AEAD
+    /// crates' `Nonce::from_slice` panics on any unexpected length, so the
+    /// open path must refuse a wrong length as an error before it reaches the
+    /// cipher (MK-19).
+    fn open_bad_nonce(codec: Codec, key: &[u8], nonce: &[u8], ct: &[u8], len: usize) {
+        let mut bad = nonce.to_vec();
+        bad.resize(len, 0);
+        let result = aead_open(codec, key, &bad, ct, b"mk19-aad");
+        assert!(
+            matches!(result, Err(SealError::InvalidFormat(_))),
+            "nonce length {len} for {codec:?} must refuse with InvalidFormat, got {result:?}"
+        );
+    }
+
+    /// A nonce of length 0, n-1, and n+1 is rejected for ChaCha20Poly1305.
+    #[test]
+    fn test_nonce_length_rejected_chacha20poly1305() {
+        let key = [0x42u8; 32];
+        let (nonce, ct) = aead_seal(Codec::Chacha20Poly1305, &key, b"payload", b"aad").unwrap();
+        for len in [0, 11, 13] {
+            open_bad_nonce(Codec::Chacha20Poly1305, &key, &nonce, &ct, len);
+        }
+    }
+
+    /// A nonce of length 0, n-1, and n+1 is rejected for XChaCha20Poly1305.
+    #[test]
+    fn test_nonce_length_rejected_xchacha20poly1305() {
+        let key = [0x42u8; 32];
+        let (nonce, ct) = aead_seal(Codec::Xchacha20Poly1305, &key, b"payload", b"aad").unwrap();
+        for len in [0, 23, 25] {
+            open_bad_nonce(Codec::Xchacha20Poly1305, &key, &nonce, &ct, len);
+        }
+    }
+
+    /// A nonce of length 0, n-1, and n+1 is rejected for Aes256Gcm.
+    #[test]
+    fn test_nonce_length_rejected_aesgcm256() {
+        let key = [0x42u8; 32];
+        let (nonce, ct) = aead_seal(Codec::AesGcm256, &key, b"payload", b"aad").unwrap();
+        for len in [0, 11, 13] {
+            open_bad_nonce(Codec::AesGcm256, &key, &nonce, &ct, len);
+        }
+    }
+
+    /// A nonce of length 0, n-1, and n+1 is rejected for Aes128Gcm.
+    #[test]
+    fn test_nonce_length_rejected_aesgcm128() {
+        let key = [0x42u8; 16];
+        let (nonce, ct) = aead_seal(Codec::AesGcm128, &key, b"payload", b"aad").unwrap();
+        for len in [0, 11, 13] {
+            open_bad_nonce(Codec::AesGcm128, &key, &nonce, &ct, len);
+        }
+    }
+
+    /// The control case: every codec still opens a correctly-sized sealed
+    /// nonce, so the rejections above stay length-specific.
+    #[test]
+    fn test_nonce_length_control_accepts_exact() {
+        for codec in [
+            Codec::Chacha20Poly1305,
+            Codec::Xchacha20Poly1305,
+            Codec::AesGcm256,
+            Codec::AesGcm128,
+        ] {
+            let key = vec![0x42u8; key_size(codec).unwrap()];
+            let (nonce, ct) = aead_seal(codec, &key, b"control", b"aad").unwrap();
+            assert_eq!(nonce.len(), nonce_size(codec).unwrap());
+            let pt = aead_open(codec, &key, &nonce, &ct, b"aad").unwrap();
+            assert_eq!(pt.as_slice(), b"control");
+        }
     }
 }
