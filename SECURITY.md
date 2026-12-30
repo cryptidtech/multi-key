@@ -76,4 +76,4 @@ Decrypt reconstructs the same AAD from the decoded attributes, so a re-rolled, t
 
 - No unsafe code. `#![deny(unsafe_code)]` is enforced at compile time.
 - Key material zeroization. Private key bytes are wrapped in `Zeroizing<Vec<u8>>` and zeroized on drop.
-- Constant-time comparison. `impl ConstantTimeEq for Multikey` compares the canonical wire encoding in constant time. Use `mk.ct_eq(&other)` in timing-sensitive contexts instead of `PartialEq`.
+- Constant-time comparison. `impl ConstantTimeEq for Multikey` compares the canonical wire encoding in constant time, and `PartialEq` compares through the same `ct_eq` path; use `mk.ct_eq(&other)` in timing-sensitive contexts.

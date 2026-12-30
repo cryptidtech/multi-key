@@ -507,7 +507,7 @@ pub type EncodedMultikey = BaseEncoded<Multikey>;
 pub type Attributes = BTreeMap<AttrId, Zeroizing<Vec<u8>>>;
 
 /// The main multikey structure
-#[derive(Clone, Default, Eq, PartialEq)]
+#[derive(Clone, Default)]
 pub struct Multikey {
     /// key codec
     pub(crate) codec: Codec,
@@ -552,17 +552,17 @@ impl EncodingInfo for Multikey {
     }
 }
 
-/// Constant-time equality for [`Multikey`] (R7).
+/// Constant-time equality for [`Multikey`] (R7, MK-21).
 ///
-/// The derived [`PartialEq`] short-circuits on the first differing byte,
-/// which leaks timing information when key material (or metadata derived
-/// from it) is compared in a security-sensitive context. This
-/// [`ConstantTimeEq`] impl compares the canonical wire encoding
-/// (`sigil || codec || comment || attributes`) in constant time so callers
-/// that need a side-channel-resistant comparison (e.g. comparing two
-/// fingerprints or two secret keys) can use `mk1.ct_eq(&mk2)` instead of
-/// `mk1 == mk2`. The wire encoding is what gets hashed into a fingerprint,
-/// so comparing it is equivalent to comparing the canonical form.
+/// Equality is implemented over the existing [`ConstantTimeEq`] compare
+/// instead of the former derived compare. The derived [`PartialEq`]
+/// short-circuited on the first differing byte, which leaks timing
+/// information when key material (or metadata derived from it) is compared in
+/// a security-sensitive context. This impl compares the canonical wire
+/// encoding (`sigil || codec || comment || attributes`) in constant time so
+/// callers that need a side-channel-resistant comparison (e.g. comparing two
+/// fingerprints or two secret keys) can use `mk1.ct_eq(&mk2)` directly, and
+/// `mk1 == mk2` carries the same constant-time answer.
 impl ConstantTimeEq for Multikey {
     fn ct_eq(&self, other: &Self) -> subtle::Choice {
         // Compare the canonical wire encoding byte-for-byte in constant time.
@@ -570,6 +570,14 @@ impl ConstantTimeEq for Multikey {
         let a = Zeroizing::new(Vec::<u8>::from(self));
         let b = Zeroizing::new(Vec::<u8>::from(other));
         a.ct_eq(&b)
+    }
+}
+
+/// Equality runs the constant-time wire compare, so `==` cannot leak timing
+/// over secret bytes (MK-21).
+impl PartialEq for Multikey {
+    fn eq(&self, other: &Self) -> bool {
+        bool::from(self.ct_eq(other))
     }
 }
 
@@ -2596,6 +2604,54 @@ impl Builder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── MK-21 ───────────────────────────────────────────────────────────────
+
+    /// `==` and `ct_eq` agree on equal keys, and on keys that differ in
+    /// codec, comment, or one attribute (MK-21)
+    #[test]
+    fn test_multikey_equality_matches_ct_eq() {
+        let a = Builder::new(Codec::Identity)
+            .with_comment("mk21 equality")
+            .with_key_bytes(&[7u8; 32])
+            .try_build()
+            .unwrap();
+
+        // equal keys: both comparisons answer true
+        assert_eq!(a, a.clone(), "equal keys compare equal");
+        assert!(
+            bool::from(a.ct_eq(&a.clone())),
+            "ct_eq agrees on equal keys"
+        );
+
+        // keys that differ in the codec
+        let mut b = a.clone();
+        b.codec = Codec::Nonce;
+        assert_ne!(a, b, "keys that differ in codec compare unequal");
+        assert!(
+            !bool::from(a.ct_eq(&b)),
+            "ct_eq agrees on keys that differ in codec"
+        );
+
+        // keys that differ in the comment
+        let mut c = a.clone();
+        c.comment = "other".to_string();
+        assert_ne!(a, c, "keys that differ in comment compare unequal");
+        assert!(
+            !bool::from(a.ct_eq(&c)),
+            "ct_eq agrees on keys that differ in comment"
+        );
+
+        // keys that differ in one attribute
+        let mut d = a.clone();
+        d.attributes
+            .insert(AttrId::Threshold, Zeroizing::new(Varuint(3usize).into()));
+        assert_ne!(a, d, "keys that differ in one attribute compare unequal");
+        assert!(
+            !bool::from(a.ct_eq(&d)),
+            "ct_eq agrees on keys that differ in one attribute"
+        );
+    }
 
     /// the allocation-free encoder produces exactly the bytes of the
     /// field-by-field `Vec` encoding, including multi-byte varint lengths
