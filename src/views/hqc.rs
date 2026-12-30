@@ -116,8 +116,18 @@ impl Level {
     }
 }
 
+/// Compile-time check that `T` implements `Zeroize`, so the [`Zeroizing`]
+/// borrow below wipes the foreign decapsulation key when it drops.
+const fn assert_zeroize<T: zeroize::Zeroize>() {}
+const _: fn() = assert_zeroize::<DecapsulationKey<Hqc128Params>>;
+const _: fn() = assert_zeroize::<DecapsulationKey<Hqc192Params>>;
+const _: fn() = assert_zeroize::<DecapsulationKey<Hqc256Params>>;
+
 fn generate<P: HqcParams>(rng: &mut impl CryptoRng) -> Zeroizing<Vec<u8>> {
     let (_ek, dk) = HqcKem::<P>::generate_key(rng);
+    // Borrow the foreign decapsulation key through a zeroizing wrapper so
+    // the key material is wiped when the wrapper drops, not just the copy.
+    let dk = Zeroizing::new(dk);
     Zeroizing::new(dk.as_ref().to_vec())
 }
 
@@ -140,16 +150,6 @@ fn encapsulate<P: HqcParams>(
     Ok((ct.as_ref().to_vec(), Zeroizing::new(ss.as_ref().to_vec())))
 }
 
-fn decapsulate<P: HqcParams>(secret: &[u8], ct: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealError> {
-    let dk = decapsulation_key::<P>(secret).map_err(SealError::DecapsulationFailed)?;
-    let ct =
-        Ciphertext::<P>::try_from(ct).map_err(|e| SealError::DecapsulationFailed(e.to_string()))?;
-    Ok(Zeroizing::new(dk.decapsulate(&ct).as_ref().to_vec()))
-}
-
-/// Generates the private key bytes (the full decapsulation key) of an HQC
-/// private-key codec from `rng`.
-pub(crate) fn generate_private_key(
 /// Encapsulate with a public key from the caller-injectable fallible entropic
 /// source: a failing seed source is a seal error, never a hidden thread-local
 /// draw.
@@ -162,6 +162,16 @@ fn encapsulate_with(
     level.encapsulate(public, &mut rng)
 }
 
+fn decapsulate<P: HqcParams>(secret: &[u8], ct: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealError> {
+    let dk = decapsulation_key::<P>(secret).map_err(SealError::DecapsulationFailed)?;
+    let ct =
+        Ciphertext::<P>::try_from(ct).map_err(|e| SealError::DecapsulationFailed(e.to_string()))?;
+    Ok(Zeroizing::new(dk.decapsulate(&ct).as_ref().to_vec()))
+}
+
+/// Generates the private key bytes (the full decapsulation key) of an HQC
+/// private-key codec from `rng`.
+pub(crate) fn generate_private_key(
     codec: Codec,
     rng: &mut impl CryptoRng,
 ) -> Result<Zeroizing<Vec<u8>>, Error> {
