@@ -15,6 +15,16 @@ pub const SIGIL: Codec = Codec::Nonce;
 pub type EncodedNonce = BaseEncoded<Nonce>;
 
 /// a multicodec Nonce type
+///
+/// # Data classification
+///
+/// A [`Nonce`] holds **public data only**: the nonce bytes ride the sealed
+/// wire in the clear, so the raw `Vec<u8>` representation, the derived
+/// `Hash`/`Ord`/`Eq` compares, and the `Debug` formatting are free of secret
+/// material. `Debug` prints the codec and the full nonce bytes (a
+/// hex-encoded body); never put secret bytes in this type. If a refactor
+/// ever makes the type hold secret material, the derives must move behind a
+/// non-secret fingerprint and add `Zeroize`.
 #[derive(Clone, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Nonce {
     /// the random nonce bytes
