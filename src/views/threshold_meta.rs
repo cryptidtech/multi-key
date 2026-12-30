@@ -708,8 +708,8 @@ mod tests {
         }
     }
 
-    /// the metadata encoding rejects the exact over-cap boundary the probes
-    /// rode, and the exact cap of 1024 accepts in both forms
+    /// the metadata encoding rejects the exact over-cap boundary, and the
+    /// exact cap of 1024 accepts in both forms
     #[cfg(feature = "chacha20")]
     #[test]
     fn test_stamp_accepts_exact_cap() {

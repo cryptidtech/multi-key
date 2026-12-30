@@ -391,7 +391,7 @@ fn mk19_expect_invalid_format(opened: Result<zeroize::Zeroizing<Vec<u8>>, Error>
 #[test]
 fn mk19_nonce_truncation_frodokem_leg() {
     const AAD: &[u8] = b"mk19-aad";
-    const PLAINTEXT: &[u8] = b"mk19 probe plaintext";
+    const PLAINTEXT: &[u8] = b"mk19 tamper plaintext";
 
     let priv_mk = mk19_private_key(Codec::FrodoKem640AesPriv);
     let pub_mk = mk19_public_of(&priv_mk);
@@ -460,7 +460,7 @@ fn mk19_nonce_truncation_frodokem_leg() {
 #[test]
 fn mk19_nonce_truncation_hqc_leg() {
     const AAD: &[u8] = b"mk19-aad";
-    const PLAINTEXT: &[u8] = b"mk19 probe plaintext";
+    const PLAINTEXT: &[u8] = b"mk19 tamper plaintext";
 
     let priv_mk = mk19_private_key(Codec::Hqc128Priv);
     let pub_mk = mk19_public_of(&priv_mk);
@@ -488,7 +488,7 @@ fn mk19_nonce_truncation_hqc_leg() {
 #[test]
 fn mk19_nonce_truncation_x25519_leg() {
     const AAD: &[u8] = b"mk19-aad";
-    const PLAINTEXT: &[u8] = b"mk19 probe plaintext";
+    const PLAINTEXT: &[u8] = b"mk19 tamper plaintext";
 
     let priv_mk = mk19_private_key(Codec::X25519Priv);
     let pub_mk = mk19_public_of(&priv_mk);
