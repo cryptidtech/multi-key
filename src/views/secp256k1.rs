@@ -500,7 +500,14 @@ impl<'a> OpenView for View<'a> {
             kd.secret_bytes()?
         };
 
-        let secret = k256::SecretKey::from_slice(&secret_bytes[..SECRET_KEY_LENGTH])
+        if secret_bytes.len() != SECRET_KEY_LENGTH {
+            return Err(SealError::DecapsulationFailed(format!(
+                "short or overlong secp256k1 secret key: expected {SECRET_KEY_LENGTH} bytes, got {}",
+                secret_bytes.len()
+            ))
+            .into());
+        }
+        let secret = k256::SecretKey::from_slice(&secret_bytes[..])
             .map_err(|e| SealError::DecapsulationFailed(e.to_string()))?;
         let eph_pub = k256::PublicKey::from_sec1_bytes(&eph_bytes)
             .map_err(|_| SealError::InvalidFormat("invalid ephemeral public key".into()))?;

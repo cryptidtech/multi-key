@@ -33,6 +33,18 @@ const P384_SECRET_LEN: usize = 48;
 #[cfg(feature = "p521")]
 const P521_SECRET_LEN: usize = 66;
 
+/// Reject under-size and over-size secret keys before any slice: a malformed
+/// key length is an error, never a panic or a silent truncation.
+#[inline]
+fn checked_secret_len(key_len: usize, expected: usize, curve: &str) -> Result<(), String> {
+    if key_len != expected {
+        return Err(format!(
+            "short or overlong {curve} secret key: expected {expected} bytes, got {key_len}"
+        ));
+    }
+    Ok(())
+}
+
 fn pub_codec(codec: Codec) -> Codec {
     match codec {
         Codec::P256Pub | Codec::P256Priv => Codec::P256Pub,
@@ -199,19 +211,25 @@ impl<'a> ConvView for View<'a> {
         let pub_bytes = match self.mk.codec {
             #[cfg(feature = "p256")]
             Codec::P256Priv => {
-                let sk = p256::ecdsa::SigningKey::from_slice(&secret_bytes[..P256_SECRET_LEN])
+                checked_secret_len(secret_bytes.len(), P256_SECRET_LEN, "NIST P-256")
+                    .map_err(ConversionsError::SecretKeyFailure)?;
+                let sk = p256::ecdsa::SigningKey::from_slice(&secret_bytes[..])
                     .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 sk.verifying_key().to_sec1_bytes().to_vec()
             }
             #[cfg(feature = "p384")]
             Codec::P384Priv => {
-                let sk = p384::ecdsa::SigningKey::from_slice(&secret_bytes[..P384_SECRET_LEN])
+                checked_secret_len(secret_bytes.len(), P384_SECRET_LEN, "NIST P-384")
+                    .map_err(ConversionsError::SecretKeyFailure)?;
+                let sk = p384::ecdsa::SigningKey::from_slice(&secret_bytes[..])
                     .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 sk.verifying_key().to_sec1_bytes().to_vec()
             }
             #[cfg(feature = "p521")]
             Codec::P521Priv => {
-                let sk = p521::ecdsa::SigningKey::from_slice(&secret_bytes[..P521_SECRET_LEN])
+                checked_secret_len(secret_bytes.len(), P521_SECRET_LEN, "NIST P-521")
+                    .map_err(ConversionsError::SecretKeyFailure)?;
+                let sk = p521::ecdsa::SigningKey::from_slice(&secret_bytes[..])
                     .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 let vk = p521::ecdsa::VerifyingKey::from(&sk);
                 vk.as_affine().to_sec1_point(true).as_bytes().to_vec()
@@ -292,7 +310,9 @@ impl<'a> ConvView for View<'a> {
         let keypair_data = match self.mk.codec {
             #[cfg(feature = "p256")]
             Codec::P256Priv => {
-                let secret_key = p256::SecretKey::from_slice(&secret_bytes[..P256_SECRET_LEN])
+                checked_secret_len(secret_bytes.len(), P256_SECRET_LEN, "NIST P-256")
+                    .map_err(ConversionsError::SecretKeyFailure)?;
+                let secret_key = p256::SecretKey::from_slice(&secret_bytes[..])
                     .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 let vk = secret_key.public_key();
                 let uncompressed = vk.as_affine().to_sec1_point(false);
@@ -307,7 +327,9 @@ impl<'a> ConvView for View<'a> {
             }
             #[cfg(feature = "p384")]
             Codec::P384Priv => {
-                let secret_key = p384::SecretKey::from_slice(&secret_bytes[..P384_SECRET_LEN])
+                checked_secret_len(secret_bytes.len(), P384_SECRET_LEN, "NIST P-384")
+                    .map_err(ConversionsError::SecretKeyFailure)?;
+                let secret_key = p384::SecretKey::from_slice(&secret_bytes[..])
                     .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 let vk = secret_key.public_key();
                 let uncompressed = vk.as_affine().to_sec1_point(false);
@@ -322,7 +344,9 @@ impl<'a> ConvView for View<'a> {
             }
             #[cfg(feature = "p521")]
             Codec::P521Priv => {
-                let secret_key = p521::SecretKey::from_slice(&secret_bytes[..P521_SECRET_LEN])
+                checked_secret_len(secret_bytes.len(), P521_SECRET_LEN, "NIST P-521")
+                    .map_err(ConversionsError::SecretKeyFailure)?;
+                let secret_key = p521::SecretKey::from_slice(&secret_bytes[..])
                     .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 let vk = secret_key.public_key();
                 let uncompressed = vk.as_affine().to_sec1_point(false);
@@ -361,7 +385,9 @@ impl<'a> SignView for View<'a> {
             #[cfg(feature = "p256")]
             Codec::P256Priv => {
                 use p256::ecdsa::{Signature, SigningKey, signature::Signer};
-                let sk = SigningKey::from_slice(&secret_bytes[..P256_SECRET_LEN])
+                checked_secret_len(secret_bytes.len(), P256_SECRET_LEN, "NIST P-256")
+                    .map_err(ConversionsError::SecretKeyFailure)?;
+                let sk = SigningKey::from_slice(&secret_bytes[..])
                     .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 let signature: Signature = sk
                     .try_sign(msg)
@@ -371,7 +397,9 @@ impl<'a> SignView for View<'a> {
             #[cfg(feature = "p384")]
             Codec::P384Priv => {
                 use p384::ecdsa::{Signature, SigningKey, signature::Signer};
-                let sk = SigningKey::from_slice(&secret_bytes[..P384_SECRET_LEN])
+                checked_secret_len(secret_bytes.len(), P384_SECRET_LEN, "NIST P-384")
+                    .map_err(ConversionsError::SecretKeyFailure)?;
+                let sk = SigningKey::from_slice(&secret_bytes[..])
                     .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 let signature: Signature = sk
                     .try_sign(msg)
@@ -381,7 +409,9 @@ impl<'a> SignView for View<'a> {
             #[cfg(feature = "p521")]
             Codec::P521Priv => {
                 use p521::ecdsa::{Signature, SigningKey, signature::Signer};
-                let sk = SigningKey::from_slice(&secret_bytes[..P521_SECRET_LEN])
+                checked_secret_len(secret_bytes.len(), P521_SECRET_LEN, "NIST P-521")
+                    .map_err(ConversionsError::SecretKeyFailure)?;
+                let sk = SigningKey::from_slice(&secret_bytes[..])
                     .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
                 let signature: Signature = sk
                     .try_sign(msg)
@@ -531,6 +561,7 @@ impl<'a> SealView for View<'a> {
         }
 
         let pub_bytes = self.key_bytes()?;
+        let mut rng = crate::rng::seed_os_csrng().map_err(SealError::RngFailure)?;
 
         let (sealed, eph_pub_bytes) = match self.mk.codec {
             #[cfg(feature = "p256")]
@@ -561,7 +592,6 @@ impl<'a> SealView for View<'a> {
                 let sealed = seal_from_shared(
                     aead_codec,
                     shared.raw_secret_bytes().as_slice(),
-        let mut rng = crate::rng::seed_os_csrng().map_err(SealError::RngFailure)?;
                     plaintext,
                     aad,
                 )?;
@@ -628,7 +658,9 @@ impl<'a> OpenView for View<'a> {
         let pt = match self.mk.codec {
             #[cfg(feature = "p256")]
             Codec::P256Priv => {
-                let secret = p256::SecretKey::from_slice(&secret_bytes[..P256_SECRET_LEN])
+                checked_secret_len(secret_bytes.len(), P256_SECRET_LEN, "NIST P-256")
+                    .map_err(SealError::DecapsulationFailed)?;
+                let secret = p256::SecretKey::from_slice(&secret_bytes[..])
                     .map_err(|e| SealError::DecapsulationFailed(e.to_string()))?;
                 let eph_pub = p256::PublicKey::from_sec1_bytes(&eph_bytes)
                     .map_err(|_| SealError::InvalidFormat("invalid ephemeral public key".into()))?;
@@ -644,7 +676,9 @@ impl<'a> OpenView for View<'a> {
             }
             #[cfg(feature = "p384")]
             Codec::P384Priv => {
-                let secret = p384::SecretKey::from_slice(&secret_bytes[..P384_SECRET_LEN])
+                checked_secret_len(secret_bytes.len(), P384_SECRET_LEN, "NIST P-384")
+                    .map_err(SealError::DecapsulationFailed)?;
+                let secret = p384::SecretKey::from_slice(&secret_bytes[..])
                     .map_err(|e| SealError::DecapsulationFailed(e.to_string()))?;
                 let eph_pub = p384::PublicKey::from_sec1_bytes(&eph_bytes)
                     .map_err(|_| SealError::InvalidFormat("invalid ephemeral public key".into()))?;
@@ -660,7 +694,9 @@ impl<'a> OpenView for View<'a> {
             }
             #[cfg(feature = "p521")]
             Codec::P521Priv => {
-                let secret = p521::SecretKey::from_slice(&secret_bytes[..P521_SECRET_LEN])
+                checked_secret_len(secret_bytes.len(), P521_SECRET_LEN, "NIST P-521")
+                    .map_err(SealError::DecapsulationFailed)?;
+                let secret = p521::SecretKey::from_slice(&secret_bytes[..])
                     .map_err(|e| SealError::DecapsulationFailed(e.to_string()))?;
                 let eph_pub = p521::PublicKey::from_sec1_bytes(&eph_bytes)
                     .map_err(|_| SealError::InvalidFormat("invalid ephemeral public key".into()))?;
