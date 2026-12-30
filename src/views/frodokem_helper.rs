@@ -56,9 +56,10 @@ fn decap(
     secret_key_bytes: &[u8],
     ciphertext_bytes: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, String> {
-    let dk = alg
-        .decryption_key_from_bytes(secret_key_bytes)
-        .map_err(|e| e.to_string())?;
+    let dk = Zeroizing::new(
+        alg.decryption_key_from_bytes(secret_key_bytes)
+            .map_err(|e| e.to_string())?,
+    );
     let ct = alg
         .ciphertext_from_bytes(ciphertext_bytes)
         .map_err(|e| e.to_string())?;
@@ -67,9 +68,10 @@ fn decap(
 }
 
 pub fn public_from_private(alg: Algorithm, secret_key_bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let dk = alg
-        .decryption_key_from_bytes(secret_key_bytes)
-        .map_err(|e| e.to_string())?;
+    let dk = Zeroizing::new(
+        alg.decryption_key_from_bytes(secret_key_bytes)
+            .map_err(|e| e.to_string())?,
+    );
     Ok(alg
         .encryption_key_from_decryption_key(&dk)
         .map_err(|e| e.to_string())?

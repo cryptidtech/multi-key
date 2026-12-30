@@ -136,7 +136,8 @@ fn decapsulation_key<P: HqcParams>(secret: &[u8]) -> Result<DecapsulationKey<P>,
 }
 
 fn public_from_private<P: HqcParams>(secret: &[u8]) -> Result<Vec<u8>, ConversionsError> {
-    let dk = decapsulation_key::<P>(secret).map_err(ConversionsError::SecretKeyFailure)?;
+    let dk =
+        Zeroizing::new(decapsulation_key::<P>(secret).map_err(ConversionsError::SecretKeyFailure)?);
     Ok(dk.encapsulation_key().as_ref().to_vec())
 }
 
@@ -163,7 +164,8 @@ fn encapsulate_with(
 }
 
 fn decapsulate<P: HqcParams>(secret: &[u8], ct: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealError> {
-    let dk = decapsulation_key::<P>(secret).map_err(SealError::DecapsulationFailed)?;
+    let dk =
+        Zeroizing::new(decapsulation_key::<P>(secret).map_err(SealError::DecapsulationFailed)?);
     let ct =
         Ciphertext::<P>::try_from(ct).map_err(|e| SealError::DecapsulationFailed(e.to_string()))?;
     Ok(Zeroizing::new(dk.decapsulate(&ct).as_ref().to_vec()))
@@ -756,9 +758,8 @@ mod x2_seam {
     #[test]
     fn encapsulate_with_reports_a_failing_generator() {
         let level = Level::of_public(Codec::Hqc128Pub).expect("hqc-128 codec maps to a level");
-        let err = match encapsulate_with(level, &[], &mut FailingSource) {
-            Err(e) => e,
-            Ok(_) => panic!("a failing generator must surface as an error"),
+        let Err(err) = encapsulate_with(level, &[], &mut FailingSource) else {
+            panic!("a failing generator must surface as an error")
         };
         assert!(matches!(err, SealError::RngFailure(_)));
     }

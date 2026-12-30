@@ -915,38 +915,48 @@ impl Builder {
         pqc_gate(codec)?;
         // the tuple carries the parameters into the arms, so a build whose features
         // gate every arm out still uses them
-        let key_bytes: Vec<u8> = match (codec, rng) {
+        let key_bytes: Zeroizing<Vec<u8>> = match (codec, rng) {
             #[cfg(feature = "curve25519")]
             (Codec::Ed25519Priv, rng) => {
-                ed25519_dalek::SigningKey::generate(rng).to_bytes().to_vec()
+                Zeroizing::new(ed25519_dalek::SigningKey::generate(rng).to_bytes().to_vec())
             }
             #[cfg(feature = "p256")]
-            (Codec::P256Priv, rng) => EcdsaKeypair::random(rng, EcdsaCurve::NistP256)
-                .map_err(|e| ConversionsError::Ssh(e.into()))?
-                .private_key_bytes()
-                .to_vec(),
+            (Codec::P256Priv, rng) => Zeroizing::new(
+                EcdsaKeypair::random(rng, EcdsaCurve::NistP256)
+                    .map_err(|e| ConversionsError::Ssh(e.into()))?
+                    .private_key_bytes()
+                    .to_vec(),
+            ),
             #[cfg(feature = "p384")]
-            (Codec::P384Priv, rng) => EcdsaKeypair::random(rng, EcdsaCurve::NistP384)
-                .map_err(|e| ConversionsError::Ssh(e.into()))?
-                .private_key_bytes()
-                .to_vec(),
+            (Codec::P384Priv, rng) => Zeroizing::new(
+                EcdsaKeypair::random(rng, EcdsaCurve::NistP384)
+                    .map_err(|e| ConversionsError::Ssh(e.into()))?
+                    .private_key_bytes()
+                    .to_vec(),
+            ),
             #[cfg(feature = "p521")]
-            (Codec::P521Priv, rng) => EcdsaKeypair::random(rng, EcdsaCurve::NistP521)
-                .map_err(|e| ConversionsError::Ssh(e.into()))?
-                .private_key_bytes()
-                .to_vec(),
+            (Codec::P521Priv, rng) => Zeroizing::new(
+                EcdsaKeypair::random(rng, EcdsaCurve::NistP521)
+                    .map_err(|e| ConversionsError::Ssh(e.into()))?
+                    .private_key_bytes()
+                    .to_vec(),
+            ),
             #[cfg(feature = "secp256k1")]
             (Codec::Secp256K1Priv, rng) => {
-                k256::SecretKey::generate_from_rng(rng).to_bytes().to_vec()
+                Zeroizing::new(k256::SecretKey::generate_from_rng(rng).to_bytes().to_vec())
             }
             #[cfg(feature = "bls12-381")]
-            (Codec::Bls12381G1Priv, rng) => blsful::Bls12381G1::random_secret_key(&mut *rng)
-                .to_be_bytes()
-                .to_vec(),
+            (Codec::Bls12381G1Priv, rng) => Zeroizing::new(
+                blsful::Bls12381G1::random_secret_key(&mut *rng)
+                    .to_be_bytes()
+                    .to_vec(),
+            ),
             #[cfg(feature = "bls12-381")]
-            (Codec::Bls12381G2Priv, rng) => blsful::Bls12381G2::random_secret_key(&mut *rng)
-                .to_be_bytes()
-                .to_vec(),
+            (Codec::Bls12381G2Priv, rng) => Zeroizing::new(
+                blsful::Bls12381G2::random_secret_key(&mut *rng)
+                    .to_be_bytes()
+                    .to_vec(),
+            ),
             #[cfg(feature = "fn-dsa")]
             (Codec::FnDsa512Priv, rng) => {
                 let mut kg = KeyPairGeneratorStandard::default();
@@ -956,7 +966,7 @@ impl Builder {
                 // interface.
                 let mut csprng = crate::rng::fn_dsa_csrng(rng);
                 kg.keygen(FN_DSA_LOGN_512, &mut csprng, &mut sign_key, &mut vrfy_key);
-                sign_key
+                Zeroizing::new(sign_key)
             }
             #[cfg(feature = "fn-dsa")]
             (Codec::FnDsa1024Priv, rng) => {
@@ -967,38 +977,38 @@ impl Builder {
                 // interface.
                 let mut csprng = crate::rng::fn_dsa_csrng(rng);
                 kg.keygen(FN_DSA_LOGN_1024, &mut csprng, &mut sign_key, &mut vrfy_key);
-                sign_key
+                Zeroizing::new(sign_key)
             }
             #[cfg(feature = "ml-dsa")]
             (Codec::MlDsa65Priv | Codec::MlDsa87Priv, rng) => {
                 let mut seed = [0u8; 32];
                 rng.fill_bytes(&mut seed);
-                seed.to_vec()
+                Zeroizing::new(seed.to_vec())
             }
             #[cfg(feature = "mayo")]
             (Codec::Mayo1Priv | Codec::Mayo2Priv, rng) => {
                 let mut seed = [0u8; 24];
                 rng.fill_bytes(&mut seed);
-                seed.to_vec()
+                Zeroizing::new(seed.to_vec())
             }
             #[cfg(feature = "mayo")]
             (Codec::Mayo3Priv, rng) => {
                 let mut seed = [0u8; 32];
                 rng.fill_bytes(&mut seed);
-                seed.to_vec()
+                Zeroizing::new(seed.to_vec())
             }
             #[cfg(feature = "mayo")]
             (Codec::Mayo5Priv, rng) => {
                 let mut seed = [0u8; 40];
                 rng.fill_bytes(&mut seed);
-                seed.to_vec()
+                Zeroizing::new(seed.to_vec())
             }
             #[cfg(feature = "ml-kem")]
             (Codec::Mlkem768Priv | Codec::Mlkem1024Priv, rng) => {
                 // 64-byte seed: d (32) || z (32)
                 let mut seed = [0u8; 64];
                 rng.fill_bytes(&mut seed);
-                seed.to_vec()
+                Zeroizing::new(seed.to_vec())
             }
             #[cfg(feature = "sntrup")]
             (
@@ -1011,14 +1021,14 @@ impl Builder {
             ) => {
                 let mut seed = [0u8; 32];
                 rng.fill_bytes(&mut seed);
-                seed.to_vec()
+                Zeroizing::new(seed.to_vec())
             }
             #[cfg(feature = "deprecated")]
             #[allow(deprecated)]
             (Codec::Mceliece348864Priv, rng) => {
                 let mut seed = [0u8; 32];
                 rng.fill_bytes(&mut seed);
-                seed.to_vec()
+                Zeroizing::new(seed.to_vec())
             }
             #[cfg(feature = "frodokem")]
             (
@@ -1029,24 +1039,24 @@ impl Builder {
                 | Codec::FrodoKem976ShakePriv
                 | Codec::FrodoKem1344ShakePriv,
                 _,
-            ) => frodokem::generate_private_key(codec)?.to_vec(),
+            ) => frodokem::generate_private_key(codec)?,
             #[cfg(feature = "hqc")]
             (Codec::Hqc128Priv | Codec::Hqc192Priv | Codec::Hqc256Priv, rng) => {
                 // the full decapsulation key, which embeds the public key
-                hqc::generate_private_key(codec, rng)?.to_vec()
+                hqc::generate_private_key(codec, rng)?
             }
             #[cfg(feature = "curve25519")]
             (Codec::X25519Priv, rng) => {
                 let mut secret = [0u8; 32];
                 rng.fill_bytes(&mut secret);
-                secret.to_vec()
+                Zeroizing::new(secret.to_vec())
             }
             #[cfg(all(feature = "curve25519", feature = "sntrup"))]
             (Codec::X25519Sntrup761Priv, rng) => {
                 // x25519_seed (32) || sntrup761_seed (32) = 64 bytes
                 let mut seed = [0u8; 64];
                 rng.fill_bytes(&mut seed);
-                seed.to_vec()
+                Zeroizing::new(seed.to_vec())
             }
             #[cfg(all(feature = "curve25519", feature = "deprecated"))]
             #[allow(deprecated)]
@@ -1054,33 +1064,33 @@ impl Builder {
                 // x25519_seed (32) || mceliece_seed (32) = 64 bytes
                 let mut seed = [0u8; 64];
                 rng.fill_bytes(&mut seed);
-                seed.to_vec()
+                Zeroizing::new(seed.to_vec())
             }
             #[cfg(all(feature = "curve25519", feature = "frodokem"))]
             (Codec::X25519Frodokem640AesPriv | Codec::X25519Frodokem640ShakePriv, _) => {
                 // x25519_seed (32) || frodokem full secret key
-                x25519_frodokem640::generate_private_key(codec)?.to_vec()
+                x25519_frodokem640::generate_private_key(codec)?
             }
             #[cfg(all(feature = "curve25519", feature = "ml-kem"))]
             (Codec::X25519Mlkem768Priv, rng) => {
                 // x25519_seed (32) || ml_kem_d (32) || ml_kem_z (32) = 96 bytes
                 let mut seed = [0u8; 96];
                 rng.fill_bytes(&mut seed);
-                seed.to_vec()
+                Zeroizing::new(seed.to_vec())
             }
             #[cfg(all(feature = "curve25519", feature = "mayo"))]
             (Codec::Ed25519Mayo2Priv, rng) => {
                 // ed25519_seed (32) || mayo2_seed (24) = 56 bytes
                 let mut seed = [0u8; 56];
                 rng.fill_bytes(&mut seed);
-                seed.to_vec()
+                Zeroizing::new(seed.to_vec())
             }
             #[cfg(all(feature = "curve25519", feature = "ml-dsa"))]
             (Codec::Ed25519Mldsa65Priv, rng) => {
                 // ed25519_seed (32) || ml_dsa_seed (32) = 64 bytes
                 let mut seed = [0u8; 64];
                 rng.fill_bytes(&mut seed);
-                seed.to_vec()
+                Zeroizing::new(seed.to_vec())
             }
             #[cfg(all(feature = "bls12-381", feature = "ml-dsa"))]
             (Codec::Bls12381G1Mldsa65Priv, rng) => {
@@ -1092,7 +1102,7 @@ impl Builder {
                 let mut mldsa_seed = [0u8; 32];
                 rng.fill_bytes(&mut mldsa_seed);
                 out.extend_from_slice(&mldsa_seed);
-                out
+                Zeroizing::new(out)
             }
             #[cfg(all(feature = "bls12-381", feature = "fn-dsa"))]
             (Codec::Bls12381G1Fndsa512Priv, rng) => {
@@ -1109,7 +1119,7 @@ impl Builder {
                 let mut csprng = crate::rng::fn_dsa_csrng(rng);
                 kg.keygen(FN_DSA_LOGN_512, &mut csprng, &mut sign_key, &mut vrfy_key);
                 out.extend_from_slice(&sign_key);
-                out
+                Zeroizing::new(out)
             }
             #[cfg(all(feature = "bls12-381", feature = "mayo"))]
             (Codec::Bls12381G1Mayo1Priv | Codec::Bls12381G1Mayo2Priv, rng) => {
@@ -1121,7 +1131,7 @@ impl Builder {
                 let mut mayo_seed = [0u8; 24];
                 rng.fill_bytes(&mut mayo_seed);
                 out.extend_from_slice(&mayo_seed);
-                out
+                Zeroizing::new(out)
             }
             #[cfg(all(feature = "curve25519", feature = "fn-dsa"))]
             (Codec::Ed25519Fndsa512Priv, rng) => {
@@ -1138,7 +1148,7 @@ impl Builder {
                 let mut out = Vec::with_capacity(32 + sign_key.len());
                 out.extend_from_slice(&ed_seed);
                 out.extend_from_slice(&sign_key);
-                out
+                Zeroizing::new(out)
             }
             #[cfg(feature = "rsa")]
             (Codec::Rsa2048Priv, _) => {
@@ -1149,10 +1159,12 @@ impl Builder {
                 let key =
                     ::sad_rsa::RsaPrivateKey::new(&mut rand_core::UnwrapErr(rsa::OsRng), 2048)
                         .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
-                ::sad_rsa::pkcs1::EncodeRsaPrivateKey::to_pkcs1_der(&key)
-                    .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?
-                    .as_bytes()
-                    .to_vec()
+                Zeroizing::new(
+                    ::sad_rsa::pkcs1::EncodeRsaPrivateKey::to_pkcs1_der(&key)
+                        .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?
+                        .as_bytes()
+                        .to_vec(),
+                )
             }
             #[cfg(feature = "rsa")]
             (Codec::Rsa3072Priv, _) => {
@@ -1161,10 +1173,12 @@ impl Builder {
                 let key =
                     ::sad_rsa::RsaPrivateKey::new(&mut rand_core::UnwrapErr(rsa::OsRng), 3072)
                         .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
-                ::sad_rsa::pkcs1::EncodeRsaPrivateKey::to_pkcs1_der(&key)
-                    .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?
-                    .as_bytes()
-                    .to_vec()
+                Zeroizing::new(
+                    ::sad_rsa::pkcs1::EncodeRsaPrivateKey::to_pkcs1_der(&key)
+                        .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?
+                        .as_bytes()
+                        .to_vec(),
+                )
             }
             #[cfg(feature = "rsa")]
             (Codec::Rsa4096Priv, _) => {
@@ -1173,59 +1187,73 @@ impl Builder {
                 let key =
                     ::sad_rsa::RsaPrivateKey::new(&mut rand_core::UnwrapErr(rsa::OsRng), 4096)
                         .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?;
-                ::sad_rsa::pkcs1::EncodeRsaPrivateKey::to_pkcs1_der(&key)
-                    .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?
-                    .as_bytes()
-                    .to_vec()
+                Zeroizing::new(
+                    ::sad_rsa::pkcs1::EncodeRsaPrivateKey::to_pkcs1_der(&key)
+                        .map_err(|e| ConversionsError::SecretKeyFailure(e.to_string()))?
+                        .as_bytes()
+                        .to_vec(),
+                )
             }
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaSha2128FPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_128f>()
-                .map_err(|e| ConversionsError::SecretKeyFailure(e))?,
+            (Codec::SlhDsaSha2128FPriv, _) => Zeroizing::new(
+                slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_128f>()
+                    .map_err(ConversionsError::SecretKeyFailure)?,
+            ),
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaSha2128SPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_128s>()
-                .map_err(|e| ConversionsError::SecretKeyFailure(e))?,
+            (Codec::SlhDsaSha2128SPriv, _) => Zeroizing::new(
+                slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_128s>()
+                    .map_err(ConversionsError::SecretKeyFailure)?,
+            ),
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaSha2192FPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_192f>()
-                .map_err(|e| ConversionsError::SecretKeyFailure(e))?,
+            (Codec::SlhDsaSha2192FPriv, _) => Zeroizing::new(
+                slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_192f>()
+                    .map_err(ConversionsError::SecretKeyFailure)?,
+            ),
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaSha2192SPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_192s>()
-                .map_err(|e| ConversionsError::SecretKeyFailure(e))?,
+            (Codec::SlhDsaSha2192SPriv, _) => Zeroizing::new(
+                slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_192s>()
+                    .map_err(ConversionsError::SecretKeyFailure)?,
+            ),
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaSha2256FPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_256f>()
-                .map_err(|e| ConversionsError::SecretKeyFailure(e))?,
+            (Codec::SlhDsaSha2256FPriv, _) => Zeroizing::new(
+                slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_256f>()
+                    .map_err(ConversionsError::SecretKeyFailure)?,
+            ),
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaSha2256SPriv, _) => slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_256s>()
-                .map_err(|e| ConversionsError::SecretKeyFailure(e))?,
+            (Codec::SlhDsaSha2256SPriv, _) => Zeroizing::new(
+                slh_dsa::gen_slh_dsa_key::<::slh_dsa::Sha2_256s>()
+                    .map_err(ConversionsError::SecretKeyFailure)?,
+            ),
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaShake128FPriv, _) => {
+            (Codec::SlhDsaShake128FPriv, _) => Zeroizing::new(
                 slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake128f>()
-                    .map_err(|e| ConversionsError::SecretKeyFailure(e))?
-            }
+                    .map_err(ConversionsError::SecretKeyFailure)?,
+            ),
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaShake128SPriv, _) => {
+            (Codec::SlhDsaShake128SPriv, _) => Zeroizing::new(
                 slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake128s>()
-                    .map_err(|e| ConversionsError::SecretKeyFailure(e))?
-            }
+                    .map_err(ConversionsError::SecretKeyFailure)?,
+            ),
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaShake192FPriv, _) => {
+            (Codec::SlhDsaShake192FPriv, _) => Zeroizing::new(
                 slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake192f>()
-                    .map_err(|e| ConversionsError::SecretKeyFailure(e))?
-            }
+                    .map_err(ConversionsError::SecretKeyFailure)?,
+            ),
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaShake192SPriv, _) => {
+            (Codec::SlhDsaShake192SPriv, _) => Zeroizing::new(
                 slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake192s>()
-                    .map_err(|e| ConversionsError::SecretKeyFailure(e))?
-            }
+                    .map_err(ConversionsError::SecretKeyFailure)?,
+            ),
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaShake256FPriv, _) => {
+            (Codec::SlhDsaShake256FPriv, _) => Zeroizing::new(
                 slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake256f>()
-                    .map_err(|e| ConversionsError::SecretKeyFailure(e))?
-            }
+                    .map_err(ConversionsError::SecretKeyFailure)?,
+            ),
             #[cfg(feature = "slh-dsa")]
-            (Codec::SlhDsaShake256SPriv, _) => {
+            (Codec::SlhDsaShake256SPriv, _) => Zeroizing::new(
                 slh_dsa::gen_slh_dsa_key::<::slh_dsa::Shake256s>()
-                    .map_err(|e| ConversionsError::SecretKeyFailure(e))?
-            }
+                    .map_err(ConversionsError::SecretKeyFailure)?,
+            ),
             #[cfg(feature = "lamport")]
             (
                 Codec::LamportSha3256Priv
@@ -1241,7 +1269,7 @@ impl Builder {
                 | Codec::LamportShake128Priv
                 | Codec::LamportShake256Priv,
                 rng,
-            ) => lamport::generate_private_key(codec, rng)?.to_vec(),
+            ) => lamport::generate_private_key(codec, rng)?,
             #[cfg(feature = "lamport")]
             (
                 Codec::LamportMerkleSha3256Priv
@@ -1257,19 +1285,19 @@ impl Builder {
                 | Codec::LamportMerkleShake128Priv
                 | Codec::LamportMerkleShake256Priv,
                 rng,
-            ) => lamport_merkle::generate_private_key_with_depth(codec, 1, rng)?.to_vec(),
+            ) => lamport_merkle::generate_private_key_with_depth(codec, 1, rng)?,
             #[cfg(feature = "xmss")]
             (
                 Codec::XmssSha210256Priv | Codec::XmssSha216256Priv | Codec::XmssSha220256Priv,
                 rng,
-            ) => xmss::generate_private_key(codec, rng)?.to_vec(),
+            ) => xmss::generate_private_key(codec, rng)?,
             // `Err(..)?` rather than `return Err(..)`: when no key feature is
             // enabled this is the only arm, and a diverging `return` would
             // make everything after the match unreachable
             _ => Err(ConversionsError::UnsupportedCodec(codec))?,
         };
         let mut attributes = Attributes::new();
-        attributes.insert(AttrId::KeyData, key_bytes.into());
+        attributes.insert(AttrId::KeyData, key_bytes);
         // Merkle-tree Lamport keys embed a mandatory depth byte; a depth-1
         // (capacity 2) tree is the default here, mirroring
         // `new_from_random_bytes_with_depth`.
@@ -1334,12 +1362,12 @@ impl Builder {
             | Codec::LamportMerkleBlake3512Priv
             | Codec::LamportMerkleShake128Priv
             | Codec::LamportMerkleShake256Priv => {
-                lamport_merkle::generate_private_key_with_depth(codec, depth, rng)?.to_vec()
+                lamport_merkle::generate_private_key_with_depth(codec, depth, rng)?
             }
             _ => return Err(ConversionsError::UnsupportedCodec(codec).into()),
         };
         let mut attributes = Attributes::new();
-        attributes.insert(AttrId::KeyData, key_bytes.into());
+        attributes.insert(AttrId::KeyData, key_bytes);
         attributes.insert(AttrId::Depth, Zeroizing::new(vec![depth]));
         Ok(Builder {
             codec,
