@@ -5,7 +5,7 @@
 
 # Multi-Key
 
-A Rust implementation of the [multiformats][MULTIFORMATS] [multikey specification][MULTIKEY] and [nonce specification][NONCE]. The published crate is **`multi-key`**. Depend on it as `multi-key = "4.0"` in `Cargo.toml`. Import it as `multi_key` in Rust, for example `use multi_key::Builder;`.
+A Rust implementation of the [multiformats][MULTIFORMATS] [multikey specification][MULTIKEY] and [nonce specification][NONCE]. The published crate is **`multi-key`**. Depend on it as `multi-key = "7.0"` in `Cargo.toml`. Import it as `multi_key` in Rust, for example `use multi_key::Builder;`.
 
 ## Current Status
 
@@ -381,7 +381,7 @@ let shares = ViewBuilder::new(&mk).threshold().build()?
 
 ```rust
 let share = Builder::new(Codec::Bls12381G2PrivShare)
-    .with_disclosure(ThresholdDisclosure::Partial, Some(&meta_mk), 3, 5)
+    .with_disclosure(ThresholdDisclosure::Partial, Some(&meta_mk), 3, 5)?
     .with_identifier(&identifier)
     .with_key_bytes(&key_bytes)
     .try_build()?;
@@ -464,7 +464,7 @@ To use serde over the sealed VBARE form, turn off the defaults of multi-key and 
 
 ```toml
 [dependencies]
-multi-key = { version = "4.0", default-features = false, features = ["std", "serde", "vbare", "curve25519"] }
+multi-key = { version = "7.0", default-features = false, features = ["std", "serde", "vbare", "curve25519"] }
 ```
 
 The default build rides `multiformats`, and the default serde writes the multiformats wire.
