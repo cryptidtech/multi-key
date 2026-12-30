@@ -366,7 +366,7 @@ There are three ways to produce shares in a given disclosure mode:
 ```rust
 use multi_key::{Builder, ViewBuilder, ThresholdDisclosure};
 
-let meta_key = multi_key::generate_meta_key();
+let meta_key = multi_key::generate_meta_key().expect("RNG failure");
 let meta_mk = Builder::new(Codec::Chacha20Poly1305)
     .with_key_bytes(&meta_key.as_slice())
     .try_build()?;
@@ -410,14 +410,13 @@ let combined = ViewBuilder::new(&mk).threshold().build()?
     .combine_with_meta(Some(&meta_mk))?;
 ```
 
-For the generic `keysplit` module, use `split_with_disclosure()` and `combine_with_meta()`:
+The generic `keysplit` module carries no disclosure-mode variants: `split_with_disclosure()` and `combine_with_meta()` are `ThresholdView` methods, and the module's free functions record no `t`/`n` attributes on the shares:
 
 ```rust
 use multi_key::keysplit;
 
-let shares = keysplit::split_with_disclosure(
-    &mk, 3, 5, ThresholdDisclosure::Partial, Some(&meta_mk), rand::rng())?;
-let combined = keysplit::combine_with_meta(&shares, Some(&meta_mk))?;
+let shares = keysplit::split(&mk, 3, 5, rand::rng())?;
+let combined = keysplit::combine(&shares)?;
 ```
 
 ### Converting Between Modes
