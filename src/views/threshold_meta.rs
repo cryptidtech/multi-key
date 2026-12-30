@@ -326,7 +326,7 @@ mod tests {
 
     #[cfg(all(feature = "bls12-381", feature = "chacha20"))]
     fn make_meta_key() -> Multikey {
-        let key = generate_meta_key();
+        let key = generate_meta_key().expect("RNG failure");
         Builder::new(Codec::Chacha20Poly1305)
             .with_key_bytes(&key.as_slice())
             .try_build()
@@ -390,7 +390,7 @@ mod tests {
     #[cfg(feature = "chacha20")]
     #[test]
     fn test_encrypt_decrypt_roundtrip() {
-        let key = generate_meta_key();
+        let key = generate_meta_key().expect("RNG failure");
         let meta = ThresholdMetadata::new(3, 5);
         let aad: &[u8] = &[];
         let (ct, info) = encrypt_threshold_meta(&meta, &key, aad).unwrap();
@@ -401,8 +401,8 @@ mod tests {
     #[cfg(feature = "chacha20")]
     #[test]
     fn test_encrypt_decrypt_wrong_key() {
-        let key1 = generate_meta_key();
-        let key2 = generate_meta_key();
+        let key1 = generate_meta_key().expect("RNG failure");
+        let key2 = generate_meta_key().expect("RNG failure");
         let meta = ThresholdMetadata::new(3, 5);
         let aad: &[u8] = &[];
         let (ct, info) = encrypt_threshold_meta(&meta, &key1, aad).unwrap();
@@ -412,7 +412,7 @@ mod tests {
     #[cfg(feature = "chacha20")]
     #[test]
     fn test_encrypt_decrypt_tampered() {
-        let key = generate_meta_key();
+        let key = generate_meta_key().expect("RNG failure");
         let meta = ThresholdMetadata::new(3, 5);
         let aad: &[u8] = &[];
         let (mut ct, info) = encrypt_threshold_meta(&meta, &key, aad).unwrap();
@@ -608,7 +608,7 @@ mod tests {
     #[cfg(feature = "chacha20")]
     #[test]
     fn test_generate_meta_key_is_32_bytes() {
-        let key = generate_meta_key();
+        let key = generate_meta_key().expect("RNG failure");
         assert_eq!(key.len(), 32);
     }
 }

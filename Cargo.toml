@@ -227,7 +227,7 @@ ml-kem = { version = "0.3", optional = true }
 multi-base = { version = "2.0", default-features = false }
 multi-codec = { version = "5", default-features = false }
 multi-hash = { version = "6", default-features = false }
-multi-sig = { version = "5.0.1", default-features = false }
+multi-sig = { version = "6.0", default-features = false }
 multi-trait = { version = "2.0", default-features = false }
 multi-util = { version = "4", default-features = false }
 p256 = { version = "0.14", features = ["ecdsa", "ecdh"], optional = true }
