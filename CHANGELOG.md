@@ -5,6 +5,118 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.0.0] - 2026-12-30
+
+This is a breaking release. multi-key 7.0.0 consumes multi-sig 6.0.0, and
+it is not compatible with multi-vlad 0.12.0: update multi-key, multi-sig,
+multi-vlad, and provenance-log together.
+
+### Security
+
+- MS-12 (breaking): the crate ports to multi-sig 6.0.0. The `multi-sig`
+  requirement moves to `"6.0"` with its locks refreshed, and the
+  re-exported `generate_meta_key` returns
+  `Result<Zeroizing<Vec<u8>>, multi_sig::Error>` like multi-sig 6.0.0, so
+  callers handle the meta-key fill failure instead of assuming success.
+- MK-26 (breaking): `Builder::with_disclosure` returns
+  `Result<Self, Error>` instead of `Self`, mirroring the multi-sig
+  builder shape. A disclosure stamp rejects a threshold or a limit above
+  `multi_sig::MAX_THRESHOLD_PARTICIPANTS` in every mode with
+  `multi_sig::Error::TooManyParticipants`, the threshold and limit values
+  pass through `u16::try_from` instead of truncating casts, and every
+  check plus the meta-key encryption runs before the first change to the
+  attribute map: a refused call leaves the map exactly as it was. Tests
+  pin the caps at the exact limit 1024, the out-of-range values 65537
+  and 65539, and the unchanged-map invariant.
+- MK-21 (breaking): `Multikey` no longer derives `PartialEq` and drops
+  `Eq`. Equality is implemented over the existing constant-time `ct_eq`,
+  so `==` answers without short-circuiting on the first differing byte,
+  and tests pin that `==` and `ct_eq` agree on equal keys and on keys
+  that differ in codec, comment, or one attribute.
+- MK-19: `aead_open` compares the nonce length with `nonce_size(codec)?`
+  before the AEAD call and answers `SealError::InvalidFormat` naming
+  expected and received lengths. All 13 open paths ride the one
+  function, so every AEAD codec rejects a nonce of length 0, n-1, and
+  n+1 instead of panicking or mis-slicing; the sealed format does not
+  change.
+- MK-18: FN-DSA keys honor the `KeyIsEncrypted` attribute the way the
+  Ed25519 view does: `sign`, `to_public_key`, and `to_ssh_private_key`
+  refuse an encrypted FN-DSA key with `AttributesError::EncryptedKey`,
+  `decrypt` reads the stamped key, and `encrypt` refuses a second
+  encryption. A malformed stamp reads as not encrypted, as before. The
+  6.1.0 release note lists FN-DSA among the views that already decoded
+  the stamp; it did not, and this bullet corrects that statement. An
+  FN-DSA key that an old version encrypted one time becomes readable
+  through `decrypt` again; a key that was encrypted two times stays
+  unreadable.
+- MK-24: key generation and sealing take their entropy from a
+  caller-injectable fallible source. The frodokem adapter seeds a
+  deterministic `StdRng` from that source and feeds the upstream
+  `generate_keypair` on its infallible path, so a failing source
+  surfaces as an error instead of an unwrap panic, and the seam
+  documents the boundary. Failing-generator tests prove the seams:
+  `hqc` `encapsulate_with`, Frodo `keypair_with`/`encap_with`, SLH-DSA
+  `gen_slh_dsa_key_with`, and the MAYO `signing_rng`.
+- MK-20: the HQC decapsulation key and the FrodoKEM decryption key ride
+  `Zeroizing` at the view boundaries, backed by compile-time
+  `Zeroize`/`ZeroizeOnDrop` proofs for the wrapped parameter sets;
+  `x25519_frodokem640::generate_private_key` returns `Zeroizing` bytes
+  and wipes its seed; the plain `to_vec` copies of the composite key
+  state in `mk.rs` are gone.
+- MK-23: `Nonce` documents its contract: it holds public data only, and
+  its `Debug` impl prints it.
+- X1: the NIST P views and the secp256k1 open path check the secret-key
+  length before any slice and reject a key that is too short or too long
+  with an error naming expected and received lengths. The NIST P views
+  used to truncate a too-long key; that truncation is gone, which is a
+  behavior change. 36 boundary cases and 2 reference controls cover
+  empty, one-byte, and
+  one-byte-over keys for each curve and each of the sign, public key,
+  open, and ECDH entry points.
+- X2: every production source of randomness is fallible. Key generation
+  takes the caller's generator for the schemes that support one; the
+  remaining draws (sealing, signing, the share and time-lock paths, and
+  the OS-entropy key-generation paths) come from OS entropy through the
+  private `rng` module or direct `getrandom::fill`, and every path maps
+  a failing source onto the existing error variants
+  (`ConversionsError::SecretKeyFailure` for key generation and the share
+  mint, `SealError::RngFailure`, `SignError::RngFailure`) instead of
+  unwrapping. The dependency call
+  sites move onto their explicit forms (`split_with_rng`,
+  `encrypt_time_lock_with_rng`, `sign_with_rng`), fn-dsa signs through a
+  private rand_core 0.6 adapter over the same generator, tests and doc
+  examples keep `rand::rng()`, and the RSA adapter and the direct
+  `getrandom::fill` draws in the chacha20 and xeddsa paths keep their
+  own fallible entropy handling.
+- X4: the CI toolchains are pinned explicitly. The MSRV job states
+  `toolchain: 1.99.1`, runs `cargo +1.99.1 check`, and prints
+  `rustc +1.99.1 --version`; the fuzz job states `toolchain: nightly`.
+- XC-16: the audit workflow adds the license gate, running `cargo deny
+  check advisories bans licenses sources`; the `[licenses]` block allows
+  the family set plus the `BSD-2-Clause` and `Unlicense` carriers of
+  this dependency tree.
+- XC-15: unsafe code stays denied by the manifest lints, and the default
+  build (without the `vbare` feature) forbids it at the crate root; the
+  `vbare` build keeps its scoped generated-code allowance.
+- XC-17: the postcard dev-dependency sets `default-features = false`,
+  which drops heapless 0.7.17 and the unmaintained atomic-polyfill and
+  their dependency chain from the lock.
+- XC-13: the supported-version table in SECURITY.md names the 7.0.x
+  line.
+- XC-11: SECURITY.md documents the CI trust model: the self-hosted
+  runners execute code from branches of this repository, forked pull
+  requests do not run, and the maintainers accept this risk.
+
+### Documentation
+
+- The README threshold example handles the `generate_meta_key` result,
+  and the keysplit section names the real free functions `split` and
+  `combine` with truthful signatures where it previously named functions
+  that do not exist, and states that the module records no threshold or
+  limit attributes.
+- The README share-construction example handles the `with_disclosure`
+  result, and the dependency snippets name multi-key 7.0.
+
 ## [6.1.0] - 2026-12-28
 
 ### Added

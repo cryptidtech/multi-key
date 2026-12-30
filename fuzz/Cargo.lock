@@ -421,9 +421,9 @@ dependencies = [
 
 [[package]]
 name = "multi-base"
-version = "2.0.0"
+version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19cfcc4ca792ffb079411df05281b64b1d0513ec6cc981045f8660fc88c222e4"
+checksum = "ecbbde886b012af5f3450bb7f313438cd7f49b11eb049360d9daa7e6b623ee4e"
 dependencies = [
  "base-x",
  "data-encoding",
@@ -433,9 +433,9 @@ dependencies = [
 
 [[package]]
 name = "multi-codec"
-version = "5.0.0"
+version = "5.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8379cc448d097969789a4a1ec4048bb98d107a0996cd2a93d76be1247c95df5"
+checksum = "56922e3728d6804e00a3d931dac598207aaa3769d0997408a06e2686eba49c22"
 dependencies = [
  "convert_case",
  "csv",
@@ -447,9 +447,9 @@ dependencies = [
 
 [[package]]
 name = "multi-hash"
-version = "6.0.1"
+version = "6.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c128f57c40673d83d3861f74fa28e4535985c7ea42f01e354d1c97187e003894"
+checksum = "017cf8dcbbeae30f217ab319d4ec5f0e5c69291af360349b54c7c426c716cc66"
 dependencies = [
  "hex",
  "multi-base",
@@ -464,7 +464,7 @@ dependencies = [
 
 [[package]]
 name = "multi-key"
-version = "6.1.0"
+version = "7.0.0"
 dependencies = [
  "chacha20",
  "chacha20poly1305",
@@ -518,9 +518,9 @@ dependencies = [
 
 [[package]]
 name = "multi-trait"
-version = "2.0.1"
+version = "2.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30142f6ea986329b3f9b2b4ab13f3ac3e4246724fab252030faf653536fa68fb"
+checksum = "f74b2167658a77b23652f28f6dab7038a4ab0248fac77b3327f1515593d9a9cb"
 dependencies = [
  "thiserror",
  "unsigned-varint",
@@ -528,9 +528,9 @@ dependencies = [
 
 [[package]]
 name = "multi-util"
-version = "4.0.1"
+version = "4.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "853f0423fb42a3f24099e55dd70d39950e71cc6f012f89600664b9a3eb63815f"
+checksum = "496e323726c93db8a4154648e32073b1ae34b1fe472bdac38b6975d8e74e3aad"
 dependencies = [
  "multi-base",
  "multi-codec",
