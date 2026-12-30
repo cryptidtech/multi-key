@@ -146,6 +146,7 @@
 //! ## Supported Key Types
 //!
 //! See [`KEY_CODECS`] for the complete list of supported key algorithms.
+#![cfg_attr(not(feature = "vbare"), forbid(unsafe_code))]
 
 /// Errors produced by this library
 pub mod error;
