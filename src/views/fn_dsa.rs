@@ -16,6 +16,8 @@ use fn_dsa::{
 use multi_codec::Codec;
 use multi_hash::{Multihash, mh};
 use multi_sig::{ViewBuilder, ms};
+use multi_trait::TryDecodeFrom;
+use multi_util::Varuint;
 use ssh_encoding::{Decode, Decoder, Encode};
 use zeroize::Zeroizing;
 
@@ -38,6 +40,15 @@ impl<'a> TryFrom<&'a Multikey> for View<'a> {
 
 impl<'a> AttrView for View<'a> {
     fn is_encrypted(&self) -> bool {
+        // MK-18: decode the `KeyIsEncrypted` stamp the chacha20 encrypt leg
+        // writes, exactly as the Ed25519 view does. A well-formed Varuint
+        // boolean answers its value; a malformed value reads as not
+        // encrypted, so a key that only carries a corrupt stamp stays usable.
+        if let Some(v) = self.mk.attributes.get(&AttrId::KeyIsEncrypted)
+            && let Ok((b, _)) = Varuint::<bool>::try_decode_from(v.as_slice())
+        {
+            return b.to_inner();
+        }
         false
     }
     fn is_secret_key(&self) -> bool {
