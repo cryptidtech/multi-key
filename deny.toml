@@ -1,13 +1,13 @@
-# cargo-deny configuration for the advisory, ban, and source gates that
-# .github/workflows/audit.yml runs (`cargo deny check advisories bans
-# sources`).
+# cargo-deny configuration for the advisory, ban, license, and source
+# gates that .github/workflows/audit.yml runs (`cargo deny check
+# advisories bans licenses sources`).
 #
 # Supply-chain note (plan 0005 XC-04): the lock carries no advisory and no
-# yanked pin. The remaining `cargo audit` output is the informational
-# warnings of the postcard dev-dependency chain (the unmaintained
-# atomic-polyfill and the unsound heapless 0.7.17) that multi-util,
-# multi-hash, and multi-sig carry too. No advisory or yank is allowed;
-# keep this list empty and pin fixes before release.
+# yanked pin. The postcard dev-dependency sets `default-features = false`,
+# so the old informational warnings through its chain (the unmaintained
+# atomic-polyfill and the unsound heapless 0.7.17) left the lock with the
+# feature. No advisory or yank is allowed; keep this list empty and pin
+# fixes before release.
 
 [advisories]
 version = 2
