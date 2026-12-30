@@ -228,13 +228,14 @@ impl<'a> SealView for View<'a> {
         )
         .map_err(|_| SealError::EncapsulationFailed("invalid ML-KEM-768 public key".into()))?;
 
-        // X25519: generate ephemeral keypair and ECDH
-        let ephemeral_secret = StaticSecret::random_from_rng(&mut rand::rng());
+        // Seed one generator from the fallible OS-entropy seam for both legs;
+        // a failing seed source is an error.
+        let mut rng = crate::rng::seed_os_csrng().map_err(SealError::RngFailure)?;
+        let ephemeral_secret = StaticSecret::random_from_rng(&mut rng);
         let ephemeral_pub = PublicKey::from(&ephemeral_secret);
         let ss_x25519 = ephemeral_secret.diffie_hellman(&recipient_x25519_pub);
 
         // ML-KEM-768: encapsulate
-        let mut rng = rand::rng();
         let (mlkem_ct, ss_mlkem) = mlkem_ek.encapsulate_with_rng(&mut rng);
 
         // Combine shared secrets via SHA-512

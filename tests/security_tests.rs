@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Security-focused tests for multi-key
 #![allow(clippy::redundant_clone)]
-#[cfg(feature = "curve25519")]
+#[cfg(any(feature = "curve25519", feature = "frodokem", feature = "hqc"))]
 use multi_codec::Codec;
-#[cfg(feature = "curve25519")]
-use multi_key::Builder;
+#[cfg(any(feature = "curve25519", feature = "frodokem", feature = "hqc"))]
+use multi_key::{Builder, ViewBuilder};
 use multi_key::{Error, Multikey};
 
 /// Test malformed multikey data
@@ -246,4 +246,307 @@ fn test_chacha20_tampered_ciphertext_is_refused_with_legacy_fallback() {
         ),
         "tampered ciphertext must refuse to decrypt, got: {res:?}"
     );
+}
+
+// ── MK-19: an off-by-one sealed-header nonce refuses as an error ────────────
+//
+// The sealed wire carries the nonce as a Varbytes, so one wire byte decides
+// the nonce length an `open` feed hands to the AEAD crates' `from_slice`,
+// which panics on any unexpected length (MK-19). These tests encode every
+// sealed message with one of the four AEAD codecs, rewrite the nonce field
+// by one byte, and require the open to refuse as an error. The rewrite
+// helpers carry the MK-19 defect reproductions, plus one
+// unmodified control.
+
+#[cfg(any(feature = "frodokem", feature = "hqc", feature = "curve25519"))]
+fn mk19_private_key(codec: Codec) -> Multikey {
+    Builder::new_from_random_bytes(codec, &mut rand::rng())
+        .expect("random key build")
+        .with_comment("mk19 sealed-nonce guard")
+        .try_build()
+        .expect("key build")
+}
+
+#[cfg(any(feature = "frodokem", feature = "hqc", feature = "curve25519"))]
+fn mk19_public_of(priv_mk: &Multikey) -> Multikey {
+    ViewBuilder::new(priv_mk)
+        .conv()
+        .build()
+        .expect("conv view")
+        .to_public_key()
+        .expect("to_public_key")
+}
+
+/// Read one LEB128 varint; return (value, encoded width, rest).
+#[cfg(any(feature = "frodokem", feature = "hqc", feature = "curve25519"))]
+fn mk19_take_varint(b: &[u8]) -> (usize, usize, &[u8]) {
+    let mut value = 0usize;
+    let mut shift = 0usize;
+    for (i, byte) in b.iter().enumerate() {
+        value |= usize::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return (value, i + 1, &b[i + 1..]);
+        }
+        shift += 7;
+    }
+    panic!("varint runs past the buffer");
+}
+
+#[cfg(any(feature = "frodokem", feature = "hqc", feature = "curve25519"))]
+fn mk19_push_varint(out: &mut Vec<u8>, mut value: usize) {
+    loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value == 0 {
+            out.push(byte);
+            break;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+/// Rebuild `[kem Varbytes][aead codec Codec][nonce Varbytes][ct Varbytes]`
+/// (the frodokem/hqc KEM-sealed layout) with the nonce field rewritten by
+/// `tamper(len, bytes) -> Vec<u8>`.
+#[cfg(any(feature = "frodokem", feature = "hqc"))]
+fn mk19_retamper_nonce_kem_layout(
+    sealed: &[u8],
+    tamper: impl Fn(usize, &[u8]) -> Vec<u8>,
+) -> Vec<u8> {
+    let (kem_len, kem_width, rest) = mk19_take_varint(sealed);
+    let kem_field = &sealed[..kem_width + kem_len];
+    let after_kem = &rest[kem_len..];
+    let (_codec_val, codec_width, after_codec) = mk19_take_varint(after_kem);
+    let codec_field = &after_kem[..codec_width];
+    let (nonce_len, nonce_width, _after_nonce) = mk19_take_varint(after_codec);
+    let nonce = &after_codec[nonce_width..][..nonce_len];
+    let after_nonce = &after_codec[nonce_width + nonce_len..];
+    let new_nonce = tamper(nonce.len(), nonce);
+    let mut out: Vec<u8> = Vec::with_capacity(sealed.len() + 1);
+    out.extend_from_slice(kem_field);
+    out.extend_from_slice(codec_field);
+    mk19_push_varint(&mut out, new_nonce.len());
+    out.extend_from_slice(&new_nonce);
+    out.extend_from_slice(after_nonce);
+    out
+}
+
+/// Rebuild `[aead codec Codec][nonce Varbytes][ct Varbytes]` (the x25519
+/// sealed layout) with the nonce field rewritten.
+#[cfg(all(feature = "curve25519", feature = "chacha20", not(feature = "pqc")))]
+fn mk19_retamper_nonce_plain_layout(
+    sealed: &[u8],
+    tamper: impl Fn(usize, &[u8]) -> Vec<u8>,
+) -> Vec<u8> {
+    let (_codec_val, codec_width, after_codec) = mk19_take_varint(sealed);
+    let codec_field = &sealed[..codec_width];
+    let (nonce_len, nonce_width, _after_nonce) = mk19_take_varint(after_codec);
+    let nonce = &after_codec[nonce_width..][..nonce_len];
+    let after_nonce = &after_codec[nonce_width + nonce_len..];
+    let new_nonce = tamper(nonce.len(), nonce);
+    let mut out: Vec<u8> = Vec::with_capacity(sealed.len() + 1);
+    out.extend_from_slice(codec_field);
+    mk19_push_varint(&mut out, new_nonce.len());
+    out.extend_from_slice(&new_nonce);
+    out.extend_from_slice(after_nonce);
+    out
+}
+
+/// Truncate the nonce by one byte.
+#[cfg(any(feature = "frodokem", feature = "hqc", feature = "curve25519"))]
+fn mk19_truncate_one(_len: usize, bytes: &[u8]) -> Vec<u8> {
+    assert!(bytes.len() > 1, "no nonce to truncate");
+    bytes[..bytes.len() - 1].to_vec()
+}
+
+/// Extend the nonce by one byte.
+#[cfg(any(feature = "frodokem", feature = "hqc", feature = "curve25519"))]
+fn mk19_extend_one(_len: usize, bytes: &[u8]) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    out.push(0x41);
+    out
+}
+
+/// An open of a rewritten sealed blob must refuse with the invalid-format
+/// error text, never panic inside the AEAD crates' `from_slice`.
+#[cfg(any(feature = "frodokem", feature = "hqc", feature = "curve25519"))]
+fn mk19_expect_invalid_format(opened: Result<zeroize::Zeroizing<Vec<u8>>, Error>, label: &str) {
+    match opened {
+        Err(err) => {
+            let text = err.to_string();
+            assert!(
+                text.contains("Invalid sealed message format"),
+                "{label}: the open must refuse the wrong nonce length with the \
+                 invalid-format error, got: {text}"
+            );
+        }
+        Ok(_) => panic!("{label}: the open must refuse the wrong nonce length"),
+    }
+}
+
+/// The frodokem sealed leg under three of the four AEAD codecs: three
+/// truncations (12→11, 24→23) and one extension (12→13) of the sealed
+/// nonce all refuse.
+#[cfg(all(feature = "frodokem", feature = "chacha20"))]
+#[test]
+fn mk19_nonce_truncation_frodokem_leg() {
+    const AAD: &[u8] = b"mk19-aad";
+    const PLAINTEXT: &[u8] = b"mk19 tamper plaintext";
+
+    let priv_mk = mk19_private_key(Codec::FrodoKem640AesPriv);
+    let pub_mk = mk19_public_of(&priv_mk);
+
+    // ChaCha20Poly1305 truncation 12→11 and extension 12→13
+    let (sealed, ephemeral) = ViewBuilder::new(&pub_mk)
+        .seal()
+        .build()
+        .unwrap()
+        .seal(PLAINTEXT, Codec::Chacha20Poly1305, AAD)
+        .expect("seal");
+    assert!(ephemeral.is_none());
+    let opener = ViewBuilder::new(&priv_mk).open().build().unwrap();
+    mk19_expect_invalid_format(
+        opener.open(
+            &mk19_retamper_nonce_kem_layout(&sealed, mk19_truncate_one),
+            None,
+            AAD,
+        ),
+        "frodo/chacha20 nonce 11 (was 12)",
+    );
+    mk19_expect_invalid_format(
+        opener.open(
+            &mk19_retamper_nonce_kem_layout(&sealed, mk19_extend_one),
+            None,
+            AAD,
+        ),
+        "frodo/chacha20 nonce 13 (was 12)",
+    );
+
+    // XChaCha20Poly1305 truncation 24→23
+    let (sealed, _ephemeral) = ViewBuilder::new(&pub_mk)
+        .seal()
+        .build()
+        .unwrap()
+        .seal(PLAINTEXT, Codec::Xchacha20Poly1305, AAD)
+        .expect("seal");
+    mk19_expect_invalid_format(
+        opener.open(
+            &mk19_retamper_nonce_kem_layout(&sealed, mk19_truncate_one),
+            None,
+            AAD,
+        ),
+        "frodo/xchacha20 nonce 23 (was 24)",
+    );
+
+    // Aes256Gcm truncation 12→11
+    let (sealed, _ephemeral) = ViewBuilder::new(&pub_mk)
+        .seal()
+        .build()
+        .unwrap()
+        .seal(PLAINTEXT, Codec::AesGcm256, AAD)
+        .expect("seal");
+    mk19_expect_invalid_format(
+        opener.open(
+            &mk19_retamper_nonce_kem_layout(&sealed, mk19_truncate_one),
+            None,
+            AAD,
+        ),
+        "frodo/aesgcm256 nonce 11 (was 12)",
+    );
+}
+
+/// The hqc sealed leg: one truncation of the sealed nonce refuses.
+#[cfg(all(feature = "hqc", feature = "chacha20"))]
+#[test]
+fn mk19_nonce_truncation_hqc_leg() {
+    const AAD: &[u8] = b"mk19-aad";
+    const PLAINTEXT: &[u8] = b"mk19 tamper plaintext";
+
+    let priv_mk = mk19_private_key(Codec::Hqc128Priv);
+    let pub_mk = mk19_public_of(&priv_mk);
+    let (sealed, ephemeral) = ViewBuilder::new(&pub_mk)
+        .seal()
+        .build()
+        .unwrap()
+        .seal(PLAINTEXT, Codec::Chacha20Poly1305, AAD)
+        .expect("seal");
+    assert!(ephemeral.is_none());
+    let opener = ViewBuilder::new(&priv_mk).open().build().unwrap();
+    mk19_expect_invalid_format(
+        opener.open(
+            &mk19_retamper_nonce_kem_layout(&sealed, mk19_truncate_one),
+            None,
+            AAD,
+        ),
+        "hqc/chacha20 nonce 11 (was 12)",
+    );
+}
+
+/// The x25519 sealed leg: two truncations of the sealed nonce (12→11 on the
+/// 12-octet codecs) refuse; open binds the ephemeral key the seal returned.
+#[cfg(all(feature = "curve25519", feature = "chacha20", not(feature = "pqc")))]
+#[test]
+fn mk19_nonce_truncation_x25519_leg() {
+    const AAD: &[u8] = b"mk19-aad";
+    const PLAINTEXT: &[u8] = b"mk19 tamper plaintext";
+
+    let priv_mk = mk19_private_key(Codec::X25519Priv);
+    let pub_mk = mk19_public_of(&priv_mk);
+    let opener = ViewBuilder::new(&priv_mk).open().build().unwrap();
+
+    // ChaCha20Poly1305 truncation
+    let (sealed, ephemeral) = ViewBuilder::new(&pub_mk)
+        .seal()
+        .build()
+        .unwrap()
+        .seal(PLAINTEXT, Codec::Chacha20Poly1305, AAD)
+        .expect("seal");
+    let ephemeral = ephemeral.expect("x25519 seal returns the ephemeral public key");
+    mk19_expect_invalid_format(
+        opener.open(
+            &mk19_retamper_nonce_plain_layout(&sealed, mk19_truncate_one),
+            Some(&ephemeral),
+            AAD,
+        ),
+        "x25519/chacha20 nonce 11 (was 12)",
+    );
+
+    // Aes128Gcm truncation
+    let (sealed, ephemeral) = ViewBuilder::new(&pub_mk)
+        .seal()
+        .build()
+        .unwrap()
+        .seal(PLAINTEXT, Codec::AesGcm128, AAD)
+        .expect("seal");
+    let ephemeral = ephemeral.expect("x25519 seal returns the ephemeral public key");
+    mk19_expect_invalid_format(
+        opener.open(
+            &mk19_retamper_nonce_plain_layout(&sealed, mk19_truncate_one),
+            Some(&ephemeral),
+            AAD,
+        ),
+        "x25519/aesgcm128 nonce 11 (was 12)",
+    );
+}
+
+/// The unmodified control: the sealed blob with its
+/// exact wire nonce opens and returns the same plaintext.
+#[cfg(all(feature = "frodokem", feature = "chacha20"))]
+#[test]
+fn mk19_nonce_unchanged_control() {
+    const AAD: &[u8] = b"mk19-aad";
+    const PLAINTEXT: &[u8] = b"mk19 control plaintext";
+
+    let priv_mk = mk19_private_key(Codec::FrodoKem640AesPriv);
+    let pub_mk = mk19_public_of(&priv_mk);
+    let (sealed, ephemeral) = ViewBuilder::new(&pub_mk)
+        .seal()
+        .build()
+        .unwrap()
+        .seal(PLAINTEXT, Codec::Chacha20Poly1305, AAD)
+        .expect("seal");
+    assert!(ephemeral.is_none());
+    let opener = ViewBuilder::new(&priv_mk).open().build().unwrap();
+    let opened = opener.open(&sealed, None, AAD).expect("unmodified open");
+    assert_eq!(opened.as_slice(), PLAINTEXT);
 }

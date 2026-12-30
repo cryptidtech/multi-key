@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 6.0.x   | :white_check_mark: |
-| < 6.0   | :x: |
+| 7.0.x   | :white_check_mark: |
+| < 7.0   | :x: |
 
 ## Reporting a Vulnerability
 
@@ -74,6 +74,15 @@ Decrypt reconstructs the same AAD from the decoded attributes, so a re-rolled, t
 
 ## Memory Safety
 
-- No unsafe code. `#![deny(unsafe_code)]` is enforced at compile time.
+- Unsafe code is denied and, on the default build, forbidden. The manifest sets `unsafe_code = "deny"` in the `[lints.rust]` table of `Cargo.toml`, and without the `vbare` feature the crate root additionally uses `#![forbid(unsafe_code)]`. The one deviation is the `generated` VBARE schema module under `serde::vbare`, which carries a scoped allow list (missing docs, unsafe code, the clippy lints): the build script writes it with no item documents, the generated code trips parts of clippy, and the `Wire` impls of the `vbare` runtime reach unsafe code behind it. The `vbare` build keeps the manifest `deny` and the allowance scoped to that module; hand-written modules carry no allowance.
 - Key material zeroization. Private key bytes are wrapped in `Zeroizing<Vec<u8>>` and zeroized on drop.
-- Constant-time comparison. `impl ConstantTimeEq for Multikey` compares the canonical wire encoding in constant time. Use `mk.ct_eq(&other)` in timing-sensitive contexts instead of `PartialEq`.
+- Constant-time comparison. `impl ConstantTimeEq for Multikey` compares the canonical wire encoding in constant time, and `PartialEq` compares through the same `ct_eq` path; use `mk.ct_eq(&other)` in timing-sensitive contexts.
+
+## CI Trust Model
+
+The CI runs on self-hosted runners. Those runners execute code from
+branches of this same repository, so a pushed branch builds on them
+with repository-scoped permissions. The `if:` guards exclude forked
+pull requests: a fork pull request never runs on the self-hosted pool.
+The maintainers accept the remaining same-repository trust risk
+(this records the accepted risk of audit finding XC-11).

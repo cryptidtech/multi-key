@@ -41,4 +41,4 @@ jobs:
 
       # XC-10: `deny.toml` is committed next to this workflow.
       - name: Run cargo deny
-        run: cargo deny check advisories bans sources
+        run: cargo deny check advisories bans licenses sources

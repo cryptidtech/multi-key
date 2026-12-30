@@ -178,6 +178,14 @@ pub fn read_threshold_params(
 ///
 /// This is the single place where the attribute-stamping logic lives, shared
 /// between `Builder::with_disclosure()` and `to_disclosure()`.
+///
+/// # Errors
+///
+/// Returns every rejection of the stamp: a threshold or limit above
+/// `multi_sig::MAX_THRESHOLD_PARTICIPANTS` in any mode, a missing meta key
+/// for an encrypted mode, an unavailable meta encryption without the
+/// `chacha20` feature, and an AEAD seal failure. A failed call leaves
+/// `attributes` unchanged.
 pub fn stamp_disclosure_attrs(
     attributes: &mut Attributes,
     mode: ThresholdDisclosure,
@@ -185,17 +193,36 @@ pub fn stamp_disclosure_attrs(
     limit: usize,
     meta_key: Option<&Multikey>,
 ) -> Result<(), Error> {
-    // remove old disclosure-related attributes
-    attributes.remove(&AttrId::Threshold);
-    attributes.remove(&AttrId::Limit);
-    attributes.remove(&AttrId::EncryptedThresholdMeta);
-    attributes.remove(&AttrId::ThresholdMetaCipher);
-    attributes.remove(&AttrId::ThresholdDisclosure);
+    // MK-26: the encrypted metadata carries the threshold and the limit in
+    // u16 octets, so a value above the participant cap rejects instead of
+    // truncating — a truncated claim would read back as another threshold.
+    // The cap applies in every mode.
+    if threshold > multi_sig::MAX_THRESHOLD_PARTICIPANTS {
+        return Err(multi_sig::Error::TooManyParticipants(
+            threshold,
+            multi_sig::MAX_THRESHOLD_PARTICIPANTS,
+        )
+        .into());
+    }
+    if limit > multi_sig::MAX_THRESHOLD_PARTICIPANTS {
+        return Err(multi_sig::Error::TooManyParticipants(
+            limit,
+            multi_sig::MAX_THRESHOLD_PARTICIPANTS,
+        )
+        .into());
+    }
 
+    // MK-26: every check and the encryption complete before the first
+    // mutation of the attribute map, so a failed call leaves it as it was.
     match mode {
         ThresholdDisclosure::Full => {
             let t_bytes: Vec<u8> = Varuint(threshold).into();
             let n_bytes: Vec<u8> = Varuint(limit).into();
+            attributes.remove(&AttrId::Threshold);
+            attributes.remove(&AttrId::Limit);
+            attributes.remove(&AttrId::EncryptedThresholdMeta);
+            attributes.remove(&AttrId::ThresholdMetaCipher);
+            attributes.remove(&AttrId::ThresholdDisclosure);
             attributes.insert(AttrId::Threshold, t_bytes.into());
             attributes.insert(AttrId::Limit, n_bytes.into());
             attributes.insert(
@@ -209,12 +236,21 @@ pub fn stamp_disclosure_attrs(
 
             // plaintext limit
             let n_bytes: Vec<u8> = Varuint(limit).into();
-            attributes.insert(AttrId::Limit, n_bytes.into());
 
             // encrypted threshold only
-            let meta = ThresholdMetadata::threshold_only(threshold as u16);
+            let meta =
+                ThresholdMetadata::threshold_only(u16::try_from(threshold).map_err(|_| {
+                    multi_sig::Error::TooManyParticipants(threshold, u16::MAX as usize)
+                })?);
             let aad = threshold_meta_aad(Codec::Chacha20Poly1305, None, mode, Some(limit));
             let (ciphertext, cipher_info) = encrypt_threshold_meta(&meta, &key, &aad)?;
+
+            attributes.remove(&AttrId::Threshold);
+            attributes.remove(&AttrId::Limit);
+            attributes.remove(&AttrId::EncryptedThresholdMeta);
+            attributes.remove(&AttrId::ThresholdMetaCipher);
+            attributes.remove(&AttrId::ThresholdDisclosure);
+            attributes.insert(AttrId::Limit, n_bytes.into());
             attributes.insert(AttrId::EncryptedThresholdMeta, ciphertext.into());
             attributes.insert(
                 AttrId::ThresholdMetaCipher,
@@ -230,9 +266,21 @@ pub fn stamp_disclosure_attrs(
             let key = extract_meta_key(meta_key)?;
 
             // encrypted both t and n
-            let meta = ThresholdMetadata::new(threshold as u16, limit as u16);
+            let meta = ThresholdMetadata::new(
+                u16::try_from(threshold).map_err(|_| {
+                    multi_sig::Error::TooManyParticipants(threshold, u16::MAX as usize)
+                })?,
+                u16::try_from(limit)
+                    .map_err(|_| multi_sig::Error::TooManyParticipants(limit, u16::MAX as usize))?,
+            );
             let aad = threshold_meta_aad(Codec::Chacha20Poly1305, None, mode, None);
             let (ciphertext, cipher_info) = encrypt_threshold_meta(&meta, &key, &aad)?;
+
+            attributes.remove(&AttrId::Threshold);
+            attributes.remove(&AttrId::Limit);
+            attributes.remove(&AttrId::EncryptedThresholdMeta);
+            attributes.remove(&AttrId::ThresholdMetaCipher);
+            attributes.remove(&AttrId::ThresholdDisclosure);
             attributes.insert(AttrId::EncryptedThresholdMeta, ciphertext.into());
             attributes.insert(
                 AttrId::ThresholdMetaCipher,
@@ -326,7 +374,7 @@ mod tests {
 
     #[cfg(all(feature = "bls12-381", feature = "chacha20"))]
     fn make_meta_key() -> Multikey {
-        let key = generate_meta_key();
+        let key = generate_meta_key().expect("RNG failure");
         Builder::new(Codec::Chacha20Poly1305)
             .with_key_bytes(&key.as_slice())
             .try_build()
@@ -390,7 +438,7 @@ mod tests {
     #[cfg(feature = "chacha20")]
     #[test]
     fn test_encrypt_decrypt_roundtrip() {
-        let key = generate_meta_key();
+        let key = generate_meta_key().expect("RNG failure");
         let meta = ThresholdMetadata::new(3, 5);
         let aad: &[u8] = &[];
         let (ct, info) = encrypt_threshold_meta(&meta, &key, aad).unwrap();
@@ -401,8 +449,8 @@ mod tests {
     #[cfg(feature = "chacha20")]
     #[test]
     fn test_encrypt_decrypt_wrong_key() {
-        let key1 = generate_meta_key();
-        let key2 = generate_meta_key();
+        let key1 = generate_meta_key().expect("RNG failure");
+        let key2 = generate_meta_key().expect("RNG failure");
         let meta = ThresholdMetadata::new(3, 5);
         let aad: &[u8] = &[];
         let (ct, info) = encrypt_threshold_meta(&meta, &key1, aad).unwrap();
@@ -412,7 +460,7 @@ mod tests {
     #[cfg(feature = "chacha20")]
     #[test]
     fn test_encrypt_decrypt_tampered() {
-        let key = generate_meta_key();
+        let key = generate_meta_key().expect("RNG failure");
         let meta = ThresholdMetadata::new(3, 5);
         let aad: &[u8] = &[];
         let (mut ct, info) = encrypt_threshold_meta(&meta, &key, aad).unwrap();
@@ -608,7 +656,164 @@ mod tests {
     #[cfg(feature = "chacha20")]
     #[test]
     fn test_generate_meta_key_is_32_bytes() {
-        let key = generate_meta_key();
+        let key = generate_meta_key().expect("RNG failure");
         assert_eq!(key.len(), 32);
+    }
+
+    // ── MK-26 ───────────────────────────────────────────────────────────────
+
+    #[cfg(feature = "chacha20")]
+    fn mk26_meta_key() -> Multikey {
+        // the module-level `Builder` import is cfg'd on bls12-381 or a build
+        // without chacha20; import it here for the shapes that gate this
+        // helper on chacha20 alone
+        use crate::Builder;
+
+        let key = generate_meta_key().expect("RNG failure");
+        Builder::new(Codec::Chacha20Poly1305)
+            .with_key_bytes(&key.as_slice())
+            .try_build()
+            .unwrap()
+    }
+
+    /// the participant cap rejects a threshold or limit above it in every
+    /// disclosure mode, mapping to the multi-sig `TooManyParticipants` error
+    #[cfg(feature = "chacha20")]
+    #[test]
+    fn test_stamp_rejects_over_cap_values() {
+        let meta = mk26_meta_key();
+        for (mode, meta_key) in [
+            (ThresholdDisclosure::Full, None),
+            (ThresholdDisclosure::Partial, Some(&meta)),
+            (ThresholdDisclosure::FullConfidential, Some(&meta)),
+        ] {
+            for (threshold, limit) in [(65539usize, 5usize), (3usize, 65537usize)] {
+                let mut attrs = Attributes::new();
+                let result = stamp_disclosure_attrs(&mut attrs, mode, threshold, limit, meta_key);
+                assert!(
+                    matches!(
+                        result,
+                        Err(Error::Multisig(multi_sig::Error::TooManyParticipants(
+                            _,
+                            1024
+                        )))
+                    ),
+                    "the cap must reject {mode:?} ({threshold}, {limit}), got {result:?}"
+                );
+                assert!(
+                    attrs.is_empty(),
+                    "a failed stamp must leave the map unchanged"
+                );
+            }
+        }
+    }
+
+    /// the metadata encoding rejects the exact over-cap boundary, and the
+    /// exact cap of 1024 accepts in both forms
+    #[cfg(feature = "chacha20")]
+    #[test]
+    fn test_stamp_accepts_exact_cap() {
+        use crate::Builder;
+
+        let mut share = Builder::new(Codec::Chacha20Poly1305)
+            .with_key_bytes(&[7u8; 32])
+            .try_build()
+            .unwrap();
+        stamp_disclosure_attrs(
+            &mut share.attributes,
+            ThresholdDisclosure::Full,
+            1024,
+            1024,
+            None,
+        )
+        .expect("the exact cap is not over it");
+        assert_eq!(read_threshold_params(&share, None).unwrap(), (1024, 1024));
+
+        let meta = mk26_meta_key();
+        let mut share = Builder::new(Codec::Chacha20Poly1305)
+            .with_key_bytes(&[7u8; 32])
+            .try_build()
+            .unwrap();
+        stamp_disclosure_attrs(
+            &mut share.attributes,
+            ThresholdDisclosure::FullConfidential,
+            1024,
+            1024,
+            Some(&meta),
+        )
+        .expect("the exact cap is not over it");
+        assert_eq!(
+            read_threshold_params(&share, Some(&meta)).unwrap(),
+            (1024, 1024)
+        );
+    }
+
+    /// an encrypted mode without a meta key returns `MissingMetaKey`
+    #[cfg(feature = "chacha20")]
+    #[test]
+    fn test_stamp_rejects_missing_meta_key() {
+        for mode in [
+            ThresholdDisclosure::Partial,
+            ThresholdDisclosure::FullConfidential,
+        ] {
+            let mut attrs = Attributes::new();
+            let result = stamp_disclosure_attrs(&mut attrs, mode, 3, 5, None);
+            assert!(
+                matches!(
+                    result,
+                    Err(Error::Threshold(ThresholdError::MissingMetaKey))
+                ),
+                "an encrypted mode without a meta key must refuse: {result:?}"
+            );
+            assert!(
+                attrs.is_empty(),
+                "a failed stamp must leave the map unchanged"
+            );
+        }
+    }
+
+    /// a failed stamp call leaves the caller's attribute map unchanged: every
+    /// check and the encryption complete before the first mutation
+    #[cfg(feature = "chacha20")]
+    #[test]
+    fn test_failed_stamp_leaves_map_unchanged() {
+        let mut attrs = Attributes::new();
+        attrs.insert(AttrId::Threshold, Zeroizing::new(Varuint(9usize).into()));
+        attrs.insert(AttrId::Limit, Zeroizing::new(Varuint(7usize).into()));
+        attrs.insert(AttrId::KeyData, Zeroizing::new(vec![1u8, 2, 3]));
+        attrs.insert(
+            AttrId::ThresholdDisclosure,
+            Zeroizing::new(ThresholdDisclosure::Full.encode_into()),
+        );
+        let snapshot = attrs.clone();
+
+        // an in-range Partial call without a meta key fails on the meta key
+        let failed = stamp_disclosure_attrs(&mut attrs, ThresholdDisclosure::Partial, 3, 5, None);
+        assert!(failed.is_err(), "the call must fail: {failed:?}");
+        assert!(
+            attrs == snapshot,
+            "a failed stamp must leave the map unchanged (len {} vs {})",
+            attrs.len(),
+            snapshot.len()
+        );
+
+        // an over-cap Full call fails on the cap
+        let failed = stamp_disclosure_attrs(&mut attrs, ThresholdDisclosure::Full, 65539, 5, None);
+        assert!(failed.is_err(), "the call must fail: {failed:?}");
+        assert!(
+            attrs == snapshot,
+            "a failed stamp must leave the map unchanged (len {} vs {})",
+            attrs.len(),
+            snapshot.len()
+        );
+
+        // the still-valid call then stamps as usual
+        stamp_disclosure_attrs(&mut attrs, ThresholdDisclosure::Full, 3, 5, None)
+            .expect("the stamp succeeds");
+        assert_eq!(
+            attrs.len(),
+            snapshot.len(),
+            "one attribute set replaces the old"
+        );
     }
 }

@@ -37,15 +37,25 @@ jobs:
       # actions/checkout v4
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
+      # dtolnay/rust-toolchain 1.99.1, through the `toolchain` input.
+      # Without the input the pin `e3de266d…` installs the stable
+      # toolchain, which is not the MSRV the job name promises. The
+      # checks below name `+1.99.1` again: the action only changes the
+      # runner's default toolchain, and parallel jobs can share one
+      # host.
       - name: Install Rust Toolchain (1.99.1)
-        # dtolnay/rust-toolchain 1.99.1
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: "1.99.1"
+
+      - name: Verify rustc version (1.99.1)
+        run: rustc +1.99.1 --version
 
       - name: Check
         run: |
-          cargo check $MULTIFORMATS
-          cargo check $VBARE
-          cargo check $BOTH_FORMS
+          cargo +1.99.1 check $MULTIFORMATS
+          cargo +1.99.1 check $VBARE
+          cargo +1.99.1 check $BOTH_FORMS
 
   build_linux:
     needs: msrv

@@ -192,7 +192,7 @@ impl<'a> SealView for View<'a> {
         }
 
         let pub_bytes = self.key_bytes()?;
-        let mut rng = rand::rng();
+        let mut rng = crate::rng::seed_os_csrng().map_err(SealError::RngFailure)?;
 
         let (kem_ct, shared_secret) = match self.mk.codec {
             Codec::Mlkem768Pub => {

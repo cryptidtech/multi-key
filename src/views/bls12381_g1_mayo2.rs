@@ -19,7 +19,7 @@ use multi_sig::{Multisig, ViewBuilder, ms};
 use multi_trait::TryDecodeFrom;
 use multi_util::Varuint;
 use pq_mayo::{KeyPair, Mayo2, Signature, VerifyingKey};
-use signature::{Signer, Verifier};
+use signature::Verifier;
 use zeroize::Zeroizing;
 
 const MAYO2_SEED_LEN: usize = 24;
@@ -165,9 +165,12 @@ impl<'a> SignView for View<'a> {
         let mut m2 = Vec::with_capacity(msg.len() + s1.len());
         m2.extend_from_slice(msg);
         m2.extend_from_slice(&s1);
+        // Seed the MAYO salt generator from the fallible OS-entropy seam; a
+        // failing seed source is a sign error, never a hidden draw.
+        let mut rng = crate::rng::seed_os_csrng().map_err(SignError::RngFailure)?;
         let s2 = kp
             .signing_key()
-            .try_sign(&m2)
+            .sign_with_rng(&mut rng, &m2)
             .map_err(|e| SignError::SigningFailed(e.to_string()))?;
 
         // Step 3: sig = s1 || s2

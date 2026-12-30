@@ -34,9 +34,13 @@ jobs:
       # actions/checkout v4
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      # dtolnay/rust-toolchain nightly
+      # dtolnay/rust-toolchain nightly. State the `toolchain` input
+      # explicitly: the pin defaults to stable, and the job must not
+      # leave the `cargo +nightly` steps below to pull nightly ad hoc.
       - name: Install Rust Toolchain (nightly)
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: nightly
 
       - name: Install cargo-fuzz
         run: |

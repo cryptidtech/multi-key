@@ -272,6 +272,12 @@ impl<'a> FingerprintView for View<'a> {
     }
 }
 
+/// Seed the MAYO salt generator from the caller-injectable fallible entropic
+/// source: a failing seed source is `Err`, never a hidden thread-local draw.
+fn signing_rng(src: &mut impl rand::TryCryptoRng) -> Result<rand::rngs::StdRng, String> {
+    crate::rng::seed_csrng(src)
+}
+
 impl<'a> SignView for View<'a> {
     fn sign(
         &self,
@@ -279,8 +285,6 @@ impl<'a> SignView for View<'a> {
         combined: bool,
         _scheme: Option<u8>,
     ) -> Result<multi_sig::Multisig, Error> {
-        use signature::Signer;
-
         let attr = dispatch_attr_view(self.mk)?;
         if !attr.is_secret_key() {
             return Err(SignError::NotSigningKey.into());
@@ -290,6 +294,10 @@ impl<'a> SignView for View<'a> {
             let kd = dispatch_data_view(self.mk)?;
             kd.secret_bytes()?
         };
+        // Seed the MAYO salt generator from the fallible OS-entropy seam; a
+        // failing seed source is a sign error, never a hidden thread-local draw.
+        let mut rng = signing_rng(&mut rand::rngs::SysRng).map_err(SignError::RngFailure)?;
+
         let (signature, codec) = match (self.mk.codec, secret_bytes.len()) {
             (Codec::Mayo1Priv, MAYO_SEED_LENGTH) => {
                 let kp = KeyPair::<Mayo1>::from_seed(secret_bytes.as_slice()).map_err(|e| {
@@ -297,7 +305,7 @@ impl<'a> SignView for View<'a> {
                 })?;
                 let sig = kp
                     .signing_key()
-                    .try_sign(msg)
+                    .sign_with_rng(&mut rng, msg)
                     .map_err(|e| SignError::SigningFailed(e.to_string()))?;
                 (sig.as_ref().to_vec(), Codec::Mayo1Msig)
             }
@@ -307,7 +315,7 @@ impl<'a> SignView for View<'a> {
                 })?;
                 let sig = kp
                     .signing_key()
-                    .try_sign(msg)
+                    .sign_with_rng(&mut rng, msg)
                     .map_err(|e| SignError::SigningFailed(e.to_string()))?;
                 (sig.as_ref().to_vec(), Codec::Mayo2Msig)
             }
@@ -317,7 +325,7 @@ impl<'a> SignView for View<'a> {
                 })?;
                 let sig = kp
                     .signing_key()
-                    .try_sign(msg)
+                    .sign_with_rng(&mut rng, msg)
                     .map_err(|e| SignError::SigningFailed(e.to_string()))?;
                 (sig.as_ref().to_vec(), Codec::Mayo3Msig)
             }
@@ -327,7 +335,7 @@ impl<'a> SignView for View<'a> {
                 })?;
                 let sig = kp
                     .signing_key()
-                    .try_sign(msg)
+                    .sign_with_rng(&mut rng, msg)
                     .map_err(|e| SignError::SigningFailed(e.to_string()))?;
                 (sig.as_ref().to_vec(), Codec::Mayo5Msig)
             }
@@ -469,5 +477,62 @@ mod tests {
     #[test]
     fn test_mayo5_sign_verify_roundtrip() {
         sign_verify_roundtrip(Codec::Mayo5Priv);
+    }
+}
+
+#[cfg(test)]
+mod x2_seam {
+    use super::*;
+
+    struct FailingSource;
+    #[derive(Debug)]
+    struct FailingSourceError;
+
+    impl core::fmt::Display for FailingSourceError {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            f.write_str("failing test entropy source")
+        }
+    }
+    impl core::error::Error for FailingSourceError {}
+    impl rand::TryRng for FailingSource {
+        type Error = FailingSourceError;
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            Err(FailingSourceError)
+        }
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Err(FailingSourceError)
+        }
+        fn try_fill_bytes(&mut self, _dst: &mut [u8]) -> Result<(), Self::Error> {
+            Err(FailingSourceError)
+        }
+    }
+    impl rand::TryCryptoRng for FailingSource {}
+
+    /// Seeding the MAYO signing generator from a failing source must be an
+    /// error, never a panic.
+    #[test]
+    fn signing_rng_reports_a_failing_generator() {
+        let err = signing_rng(&mut FailingSource)
+            .expect_err("a failing entropy source must surface as an error");
+        assert!(err.contains("failing test entropy source"));
+    }
+
+    /// Signing must run on the seeded (injectable) generator: sign a message,
+    /// then verify it against the derived verifying key.
+    #[test]
+    fn sign_verify_round_trip_with_seeded_rng() {
+        use rand::Rng;
+        use signature::Verifier;
+
+        let mut rng = crate::rng::seed_os_csrng().expect("os entropy failure");
+        let mut seed = [0u8; MAYO_SEED_LENGTH];
+        rng.fill_bytes(&mut seed);
+        let kp = KeyPair::<Mayo1>::from_seed(&seed).expect("mayo-1 keypair");
+        let msg = b"x2 seeded-rng sign round trip";
+        let sig = kp
+            .signing_key()
+            .sign_with_rng(&mut rng, msg)
+            .expect("mayo-1 sign");
+        kp.verifying_key().verify(msg, &sig).expect("mayo-1 verify");
     }
 }

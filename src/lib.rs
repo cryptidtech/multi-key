@@ -146,10 +146,35 @@
 //! ## Supported Key Types
 //!
 //! See [`KEY_CODECS`] for the complete list of supported key algorithms.
+#![cfg_attr(not(feature = "vbare"), forbid(unsafe_code))]
 
 /// Errors produced by this library
 pub mod error;
 pub use error::Error;
+
+/// Fallible CSPRNG/seeding plumbing shared by the RNG-consuming key
+/// generation, sealing, signing and threshold paths (MK-24 and X2). Gated
+/// on the features that reach one of its callers, rather than on a single
+/// feature, which would leave it unused.
+#[cfg(any(
+    feature = "bls12-381",
+    feature = "curve25519",
+    feature = "deprecated",
+    feature = "fn-dsa",
+    feature = "frodokem",
+    feature = "hqc",
+    feature = "lamport",
+    feature = "mayo",
+    feature = "ml-kem",
+    feature = "p256",
+    feature = "p384",
+    feature = "p521",
+    feature = "rsa",
+    feature = "secp256k1",
+    feature = "slh-dsa",
+    feature = "sntrup"
+))]
+pub(crate) mod rng;
 
 /// The two wire forms of the payload values of a `Multikey`
 pub(crate) mod payload;

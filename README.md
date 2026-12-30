@@ -5,7 +5,7 @@
 
 # Multi-Key
 
-A Rust implementation of the [multiformats][MULTIFORMATS] [multikey specification][MULTIKEY] and [nonce specification][NONCE]. The published crate is **`multi-key`**. Depend on it as `multi-key = "4.0"` in `Cargo.toml`. Import it as `multi_key` in Rust, for example `use multi_key::Builder;`.
+A Rust implementation of the [multiformats][MULTIFORMATS] [multikey specification][MULTIKEY] and [nonce specification][NONCE]. The published crate is **`multi-key`**. Depend on it as `multi-key = "7.0"` in `Cargo.toml`. Import it as `multi_key` in Rust, for example `use multi_key::Builder;`.
 
 ## Current Status
 
@@ -366,7 +366,7 @@ There are three ways to produce shares in a given disclosure mode:
 ```rust
 use multi_key::{Builder, ViewBuilder, ThresholdDisclosure};
 
-let meta_key = multi_key::generate_meta_key();
+let meta_key = multi_key::generate_meta_key().expect("RNG failure");
 let meta_mk = Builder::new(Codec::Chacha20Poly1305)
     .with_key_bytes(&meta_key.as_slice())
     .try_build()?;
@@ -381,7 +381,7 @@ let shares = ViewBuilder::new(&mk).threshold().build()?
 
 ```rust
 let share = Builder::new(Codec::Bls12381G2PrivShare)
-    .with_disclosure(ThresholdDisclosure::Partial, Some(&meta_mk), 3, 5)
+    .with_disclosure(ThresholdDisclosure::Partial, Some(&meta_mk), 3, 5)?
     .with_identifier(&identifier)
     .with_key_bytes(&key_bytes)
     .try_build()?;
@@ -410,14 +410,13 @@ let combined = ViewBuilder::new(&mk).threshold().build()?
     .combine_with_meta(Some(&meta_mk))?;
 ```
 
-For the generic `keysplit` module, use `split_with_disclosure()` and `combine_with_meta()`:
+The generic `keysplit` module carries no disclosure-mode variants: `split_with_disclosure()` and `combine_with_meta()` are `ThresholdView` methods, and the module's free functions record no `t`/`n` attributes on the shares:
 
 ```rust
 use multi_key::keysplit;
 
-let shares = keysplit::split_with_disclosure(
-    &mk, 3, 5, ThresholdDisclosure::Partial, Some(&meta_mk), rand::rng())?;
-let combined = keysplit::combine_with_meta(&shares, Some(&meta_mk))?;
+let shares = keysplit::split(&mk, 3, 5, rand::rng())?;
+let combined = keysplit::combine(&shares)?;
 ```
 
 ### Converting Between Modes
@@ -465,7 +464,7 @@ To use serde over the sealed VBARE form, turn off the defaults of multi-key and 
 
 ```toml
 [dependencies]
-multi-key = { version = "4.0", default-features = false, features = ["std", "serde", "vbare", "curve25519"] }
+multi-key = { version = "7.0", default-features = false, features = ["std", "serde", "vbare", "curve25519"] }
 ```
 
 The default build rides `multiformats`, and the default serde writes the multiformats wire.

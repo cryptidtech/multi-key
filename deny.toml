@@ -1,18 +1,35 @@
-# cargo-deny configuration for the advisory, ban, and source gates that
-# .github/workflows/audit.yml runs (`cargo deny check advisories bans
-# sources`).
+# cargo-deny configuration for the advisory, ban, license, and source
+# gates that .github/workflows/audit.yml runs (`cargo deny check
+# advisories bans licenses sources`).
 #
 # Supply-chain note (plan 0005 XC-04): the lock carries no advisory and no
-# yanked pin. The remaining `cargo audit` output is the informational
-# warnings of the postcard dev-dependency chain (the unmaintained
-# atomic-polyfill and the unsound heapless 0.7.17) that multi-util,
-# multi-hash, and multi-sig carry too. No advisory or yank is allowed;
-# keep this list empty and pin fixes before release.
+# yanked pin. The postcard dev-dependency sets `default-features = false`,
+# so the old informational warnings through its chain (the unmaintained
+# atomic-polyfill and the unsound heapless 0.7.17) left the lock with the
+# feature. No advisory or yank is allowed; keep this list empty and pin
+# fixes before release.
 
 [advisories]
 version = 2
 yanked = "deny"
 ignore = []
+
+[licenses]
+version = 2
+# The family is MIT/Apache-2.0; the transitive set stays permissive. The
+# BSD-2-Clause entry covers the transitive `zerocopy` crates.
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+  "CDLA-Permissive-2.0",
+]
 
 [bans]
 # Duplicated transitive versions are tolerated for now (dev-dependency

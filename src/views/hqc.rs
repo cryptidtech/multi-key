@@ -116,8 +116,18 @@ impl Level {
     }
 }
 
+/// Compile-time check that `T` implements `Zeroize`, so the [`Zeroizing`]
+/// borrow below wipes the foreign decapsulation key when it drops.
+const fn assert_zeroize<T: zeroize::Zeroize>() {}
+const _: fn() = assert_zeroize::<DecapsulationKey<Hqc128Params>>;
+const _: fn() = assert_zeroize::<DecapsulationKey<Hqc192Params>>;
+const _: fn() = assert_zeroize::<DecapsulationKey<Hqc256Params>>;
+
 fn generate<P: HqcParams>(rng: &mut impl CryptoRng) -> Zeroizing<Vec<u8>> {
     let (_ek, dk) = HqcKem::<P>::generate_key(rng);
+    // Borrow the foreign decapsulation key through a zeroizing wrapper so
+    // the key material is wiped when the wrapper drops, not just the copy.
+    let dk = Zeroizing::new(dk);
     Zeroizing::new(dk.as_ref().to_vec())
 }
 
@@ -126,7 +136,8 @@ fn decapsulation_key<P: HqcParams>(secret: &[u8]) -> Result<DecapsulationKey<P>,
 }
 
 fn public_from_private<P: HqcParams>(secret: &[u8]) -> Result<Vec<u8>, ConversionsError> {
-    let dk = decapsulation_key::<P>(secret).map_err(ConversionsError::SecretKeyFailure)?;
+    let dk =
+        Zeroizing::new(decapsulation_key::<P>(secret).map_err(ConversionsError::SecretKeyFailure)?);
     Ok(dk.encapsulation_key().as_ref().to_vec())
 }
 
@@ -140,8 +151,21 @@ fn encapsulate<P: HqcParams>(
     Ok((ct.as_ref().to_vec(), Zeroizing::new(ss.as_ref().to_vec())))
 }
 
+/// Encapsulate with a public key from the caller-injectable fallible entropic
+/// source: a failing seed source is a seal error, never a hidden thread-local
+/// draw.
+fn encapsulate_with(
+    level: Level,
+    public: &[u8],
+    src: &mut impl rand::TryCryptoRng,
+) -> Result<Encapsulated, SealError> {
+    let mut rng = crate::rng::seed_csrng(src).map_err(SealError::RngFailure)?;
+    level.encapsulate(public, &mut rng)
+}
+
 fn decapsulate<P: HqcParams>(secret: &[u8], ct: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealError> {
-    let dk = decapsulation_key::<P>(secret).map_err(SealError::DecapsulationFailed)?;
+    let dk =
+        Zeroizing::new(decapsulation_key::<P>(secret).map_err(SealError::DecapsulationFailed)?);
     let ct =
         Ciphertext::<P>::try_from(ct).map_err(|e| SealError::DecapsulationFailed(e.to_string()))?;
     Ok(Zeroizing::new(dk.decapsulate(&ct).as_ref().to_vec()))
@@ -292,7 +316,7 @@ impl<'a> SealView for View<'a> {
         }
 
         let pub_bytes = self.key_bytes()?;
-        let (kem_ct, shared_secret) = level.encapsulate(&pub_bytes, &mut rand::rng())?;
+        let (kem_ct, shared_secret) = encapsulate_with(level, &pub_bytes, &mut rand::rngs::SysRng)?;
 
         // Derive AEAD key from shared secret via HKDF. HQC-KEM is an
         // FO-transform KEM whose shared secret already binds the ciphertext
@@ -698,5 +722,51 @@ mod tests {
 
         // a non-HQC codec is not an HQC private key
         assert!(generate_private_key(Codec::Mlkem768Priv, &mut rand::rng()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod x2_seam {
+    use super::*;
+
+    struct FailingSource;
+    #[derive(Debug)]
+    struct FailingSourceError;
+
+    impl core::fmt::Display for FailingSourceError {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            f.write_str("failing test entropy source")
+        }
+    }
+    impl core::error::Error for FailingSourceError {}
+    impl rand::TryRng for FailingSource {
+        type Error = FailingSourceError;
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            Err(FailingSourceError)
+        }
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Err(FailingSourceError)
+        }
+        fn try_fill_bytes(&mut self, _dst: &mut [u8]) -> Result<(), Self::Error> {
+            Err(FailingSourceError)
+        }
+    }
+    impl rand::TryCryptoRng for FailingSource {}
+
+    /// A failing generator must surface as a seal error, never a panic and
+    /// never a hidden thread-local draw.
+    #[test]
+    fn encapsulate_with_reports_a_failing_generator() {
+        let level = Level::of_public(Codec::Hqc128Pub).expect("hqc-128 codec maps to a level");
+        let Err(err) = encapsulate_with(level, &[], &mut FailingSource) else {
+            panic!("a failing generator must surface as an error")
+        };
+        assert!(matches!(err, SealError::RngFailure(_)));
+    }
+
+    /// The shared fallible CSPRNG seam must accept the failing source.
+    #[test]
+    fn rng_seam_accepts_a_failing_source() {
+        assert!(crate::rng::seed_csrng(&mut FailingSource).is_err());
     }
 }
